@@ -6,7 +6,9 @@ import { AddOrderButton } from "@/components/orders/AddOrderButton";
 import { Card } from "@/components/ui/Card";
 import { KpiTile } from "@/components/ui/KpiTile";
 import { EquityCurve } from "@/components/ui/EquityCurve";
-import { PageTitle } from "@/components/ui/PagePlaceholder";
+import { Suspense } from "react";
+import { LiveMarket } from "@/components/dashboard/LiveMarket";
+import { MarketOverview } from "@/components/dashboard/MarketOverview";
 import {
   formatDate,
   formatDateTime,
@@ -26,13 +28,28 @@ export default async function DashboardPage() {
     getHeaderStats(session!.user.id),
   ]);
   const ccy = data.baseCurrency;
+  const owner = process.env.IBKR_OWNER_EMAIL?.trim().toLowerCase();
 
   return (
     <div>
-      <PageTitle
-        title="Dashboard"
-        subtitle="Vue d'ensemble — NAV, P&L du jour, échéances et activité récente"
-      />
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight">Ma séance</h1>
+        <nav aria-label="Accès rapides" className="flex flex-wrap gap-2">
+          {[
+            ["/watchlist", "Watchlist"],
+            ["/options", "Options"],
+            ["/alertes", "Alertes"],
+          ].map(([href, label]) => (
+            <Link key={href} href={href} className="rounded-lg border border-edge bg-surface px-3 py-2 text-sm text-ink-soft hover:border-accent hover:text-accent">
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </div>
+      {owner && session?.user.email?.toLowerCase() === owner && <LiveMarket />}
+      <Suspense fallback={<p role="status" className="mb-4 rounded-xl border border-edge bg-surface p-5 text-sm text-ink-soft">Chargement des cours de SPY et QQQ…</p>}>
+        <MarketOverview />
+      </Suspense>
 
       {!data.hasAccounts && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-2.5 text-sm">

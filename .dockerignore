@@ -9,3 +9,5 @@ src/generated
 *.md
 docker-compose*.yaml
 data
+
+ibkr.env*

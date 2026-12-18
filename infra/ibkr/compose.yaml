@@ -1,0 +1,29 @@
+services:
+  app:
+    volumes:
+      - market-quotes:/quotes:ro
+    environment:
+      IBKR_OWNER_EMAIL: ${IBKR_OWNER_EMAIL:?Set IBKR_OWNER_EMAIL on NAS}
+  gateway:
+    image: ghcr.io/gnzsnz/ib-gateway:stable
+    restart: "on-failure:3"
+    env_file: ./ibkr.env
+    environment:
+      TRADING_MODE: live
+      READ_ONLY_API: "yes"
+      TWS_ACCEPT_INCOMING: accept
+      AUTO_RESTART_TIME: "04:00"
+      TWOFA_TIMEOUT_ACTION: exit
+      EXISTING_SESSION_DETECTED_ACTION: secondary
+    networks: [ibkr]
+  ibkr-feed:
+    build: ./infra/ibkr
+    restart: unless-stopped
+    depends_on: [gateway]
+    networks: [ibkr]
+    volumes:
+      - market-quotes:/quotes
+volumes:
+  market-quotes:
+networks:
+  ibkr:

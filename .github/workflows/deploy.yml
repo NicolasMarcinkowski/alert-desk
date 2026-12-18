@@ -14,6 +14,10 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+concurrency:
+  group: alert-desk-production
+  cancel-in-progress: false
+
 jobs:
   # ─────────────────────────────────────────────────────────────
   # Build Job: Build and push Docker image to GHCR
@@ -69,6 +73,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
 
     steps:
+      - uses: actions/checkout@v4
+      - name: Package IBKR configuration
+        run: |
+          echo "IBKR_FILES=$(tar czf - infra/ibkr/{compose.yaml,Dockerfile,feed.py} | base64 -w0)" >> "$GITHUB_ENV"
       - name: Deploy to NAS via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -76,12 +84,27 @@ jobs:
           username: ${{ secrets.NAS_USERNAME }}
           password: ${{ secrets.NAS_PASSWORD }}
           port: ${{ secrets.NAS_PORT }}
+          envs: IBKR_FILES
           script: |
+            set -eu
             cd /volume1/docker/alert-desk
-            echo "Pulling latest image..."
-            docker compose -f docker-compose.prod.yaml pull
-            echo "Restarting containers..."
-            docker compose -f docker-compose.prod.yaml up -d
-            echo "Cleaning up old images..."
-            docker image prune -f
-            echo "Deploy completed at $(date)"
+            printf '%s' "$IBKR_FILES" | base64 -d | tar xzf -
+            set -- -f docker-compose.prod.yaml
+            if [ -f ibkr.env ]; then
+              set -- "$@" -f infra/ibkr/compose.yaml
+              docker compose "$@" build ibkr-feed
+              if ! docker compose "$@" images -q gateway | grep -q .; then
+                docker compose "$@" pull gateway
+              fi
+            fi
+            docker compose "$@" pull app
+            docker compose "$@" up -d
+            for attempt in $(seq 1 36); do
+              if docker compose "$@" exec -T app wget -q -O /dev/null http://127.0.0.1:3000/login; then
+                echo "Alert Desk is responding"
+                exit 0
+              fi
+              sleep 5
+            done
+            docker compose "$@" ps
+            exit 1
