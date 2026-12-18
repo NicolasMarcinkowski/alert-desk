@@ -13,7 +13,6 @@ import { XMLParser } from "fast-xml-parser";
 
 const SEND_REQUEST_URL =
   "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest";
-const USER_AGENT = "alert-desk/0.1 (self-hosted trading tracker)";
 
 const AUTH_ERROR_CODES = new Set(["1012", "1013", "1015"]);
 const PENDING_CODES = new Set(["1019"]);
@@ -62,7 +61,7 @@ function parseEnvelope(xml: string): StatementResponseEnvelope | null {
 
 async function flexGet(url: string): Promise<string> {
   const res = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: "text/xml" },
+    // Les en-têtes personnalisés entraînaient un HTTP 403 HTML avant la réponse Flex.
     cache: "no-store",
   });
   if (!res.ok) {
