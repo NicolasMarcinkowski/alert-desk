@@ -608,16 +608,16 @@ function IbkrWizard({
       detail: "Authentification IBKR",
       state: !test.ran
         ? PENDING
-        : test.authFailed
-          ? failed("Invalide")
-          : passed("Vérifiée"),
+        : Object.values(test.byType).some((r) => r.ok)
+          ? passed("Vérifiée")
+          : failed(test.authFailed ? "Accès refusé" : "Non confirmée"),
     },
     ...(execId.trim()
       ? [
           {
             key: "exec",
             title: "Rapport des exécutions",
-            detail: "Trades de la journée",
+            detail: test.byType.TRADE_CONFIRMS?.error ?? "Trades de la journée",
             state: checkState(test, "TRADE_CONFIRMS"),
           },
         ]
@@ -627,7 +627,7 @@ function IbkrWizard({
           {
             key: "act",
             title: "Rapport d'activité",
-            detail: "Positions & P&L réalisé",
+            detail: test.byType.ACTIVITY?.error ?? "Positions & P&L réalisé",
             state: checkState(test, "ACTIVITY"),
           },
         ]
@@ -879,7 +879,9 @@ function IbkrWizard({
         {step > 1 ? (
           <button
             type="button"
+            disabled={test.running || saving}
             onClick={() => {
+              setTest(TEST_INITIAL);
               setStep(step - 1);
               setError(null);
             }}
