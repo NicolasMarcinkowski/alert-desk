@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Logo } from "@/components/ui/Logo";
 import {
   NAV_ANALYSE,
+  RADAR_LINK,
   NAV_SURVEILLANCE,
   isNavActive,
 } from "./nav-links";
@@ -62,6 +63,16 @@ const SURVEILLANCE: NavItem[] = [
 ];
 
 const ANALYSE: NavItem[] = [
+  {
+    ...RADAR_LINK,
+    icon: (
+      <svg {...iconProps}>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="5" />
+        <path d="M12 12 20 4" />
+      </svg>
+    ),
+  },
   {
     href: NAV_ANALYSE[0].href,
     label: NAV_ANALYSE[0].label,

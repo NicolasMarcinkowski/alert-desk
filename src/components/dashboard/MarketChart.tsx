@@ -7,20 +7,29 @@ const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "USD
 const pct = new Intl.NumberFormat("fr-FR", {
   style: "percent", signDisplay: "exceptZero", minimumFractionDigits: 2,
 });
-const periods = [5, 21, 63];
+const periods = [
+  { days: 5, label: "1 semaine" },
+  { days: 21, label: "1 mois" },
+  { days: 63, label: "3 mois" },
+];
+
+function shortDate(day: string) {
+  return day.slice(5).split("-").reverse().join("/");
+}
 
 function summarize({ symbol, points }: Series, period: number) {
   const end = points.at(-1);
   const previous = points.at(-2);
   if (!end || !previous) return null;
-  const prices = points.slice(-period - 1).map(p => p.price);
+  const windowPoints = points.slice(-period - 1);
+  const prices = windowPoints.map(p => p.price);
   const base = prices[0];
   const low = Math.min(...prices);
   const high = Math.max(...prices);
   const y = (price: number) => high === low ? 40 : 74 - 68 * (price - low) / (high - low);
   const line = prices.map((price, i) => [400 * i / (prices.length - 1), y(price)].join(",")).join(" ");
   return { symbol, end, daily: end.price / previous.price - 1, line,
-    baseline: y(base), count: prices.length - 1, change: end.price / base - 1 };
+    baseline: y(base), startDay: windowPoints[0].day, change: end.price / base - 1 };
 }
 
 function variation(value: number) {
@@ -47,11 +56,11 @@ export function MarketChart({ market }: { market: Series[] }) {
           <p className="text-xs font-semibold uppercase tracking-widest text-accent">Marché US · Dernière séance</p>
           <h2 className="mt-1 text-lg font-semibold">{summary}</h2>
         </div>
-        <div className="flex gap-1 rounded-lg border border-edge bg-bg p-1" role="group" aria-label="Période des graphiques en séances">
-          {periods.map(n => (
-            <button type="button" key={n} aria-pressed={period === n} onClick={() => setPeriod(n)}
+        <div className="flex flex-wrap gap-1 rounded-lg border border-edge bg-bg p-1" role="group" aria-label="Période approximative des graphiques">
+          {periods.map(({ days: n, label }) => (
+            <button type="button" key={n} title={`Environ ${label} · ${n} jours de bourse`} aria-pressed={period === n} onClick={() => setPeriod(n)}
               className="cursor-pointer rounded-md px-3 py-1 text-xs text-ink-soft hover:text-ink aria-pressed:bg-accent/15 aria-pressed:text-accent">
-              {n} séances
+              {label}
             </button>
           ))}
         </div>
@@ -62,7 +71,7 @@ export function MarketChart({ market }: { market: Series[] }) {
             <div className="flex flex-wrap items-baseline gap-x-3">
               <h3 className="text-xl font-bold">{row.symbol}</h3>
               <span className="font-mono tabular-nums">{money.format(row.end.price)}</span>
-              <span className={`font-mono text-sm tabular-nums ${variation(row.daily)}`}>{pct.format(row.daily)} sur 1 séance</span>
+              <span className={`font-mono text-sm tabular-nums ${variation(row.daily)}`}>{pct.format(row.daily)} sur 1 jour</span>
             </div>
             <svg viewBox="0 0 400 80" preserveAspectRatio="none" className={`my-3 h-20 w-full ${variation(row.change)}`} aria-hidden="true">
               <defs>
@@ -76,7 +85,7 @@ export function MarketChart({ market }: { market: Series[] }) {
               <polyline points={row.line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
             </svg>
             <div className="flex flex-wrap justify-between gap-2 text-xs text-ink-soft">
-              <span>{row.count} séance{row.count > 1 && "s"} <span className={`font-mono ${variation(row.change)}`}>{pct.format(row.change)}</span></span>
+              <span>Depuis le {shortDate(row.startDay)} <span className={`font-mono ${variation(row.change)}`}>{pct.format(row.change)}</span></span>
               <time dateTime={row.end.day}>Au {row.end.day.split("-").reverse().join("/")}</time>
             </div>
           </article>

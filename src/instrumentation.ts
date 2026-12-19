@@ -20,6 +20,8 @@ export async function register() {
   try {
     const { startEngine } = await import("@/lib/engine/runtime");
     startEngine();
+    const { startRadar } = await import("@/lib/radar/worker");
+    startRadar();
   } catch (e) {
     console.error("[startup] démarrage moteur impossible:", e);
   }

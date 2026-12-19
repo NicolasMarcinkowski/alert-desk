@@ -24,6 +24,7 @@ datasource db {
 // =============================================================================
 
 model User {
+  radarSubscription RadarSubscription?
   id            String    @id @default(uuid())
   name          String?
   email         String?   @unique
@@ -702,5 +703,41 @@ enum RearmMode {
   AUTO_ON_RECROSS
   AUTO_AFTER_COOLDOWN
 
+  @@schema("app")
+}
+
+model RadarScan {
+  symbol String @id
+  updated DateTime
+  payload Json
+  @@map("radar_scans")
+  @@schema("app")
+}
+
+model RadarSignal {
+  id String @id
+  symbol String
+  detected DateTime @default(now())
+  payload Json
+  analysis String?
+  result Decimal? @db.Decimal(14,6)
+  @@index([detected])
+  @@map("radar_signals")
+  @@schema("app")
+}
+
+model RadarBudget {
+  month String @id
+  calls Int
+  @@map("radar_budget")
+  @@schema("app")
+}
+
+model RadarSubscription {
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @id
+  telegram Boolean
+  discord Boolean
+  @@map("radar_subscriptions")
   @@schema("app")
 }

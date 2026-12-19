@@ -13,7 +13,10 @@ export const NAV_ANALYSE = [
   { href: "/options", label: "Options" },
 ] as const;
 
+export const RADAR_LINK = { href: "/radar", label: "Radar" } as const;
+
 export const NAV_MOBILE_MORE = [
+  RADAR_LINK,
   { href: "/watchlist", label: "Watchlist" },
   { href: "/analytics", label: "Analytics" },
   { href: "/reglages", label: "Réglages" },
