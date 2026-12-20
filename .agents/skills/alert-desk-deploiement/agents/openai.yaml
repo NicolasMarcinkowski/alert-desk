@@ -1,0 +1,6 @@
+interface:
+  display_name: Alert Desk · CI/CD et NAS
+  short_description: Préparer et vérifier une livraison sur UGREEN
+  default_prompt: $alert-desk-deploiement vérifie la dernière livraison et distingue les tests restant à faire.
+policy:
+  allow_implicit_invocation: true

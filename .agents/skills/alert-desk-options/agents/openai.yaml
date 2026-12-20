@@ -1,0 +1,6 @@
+interface:
+  display_name: Alert Desk · Options et scénarios
+  short_description: Vérifier primes, échéances et risques
+  default_prompt: $alert-desk-options compare un call et un spread à partir des cotations fournies.
+policy:
+  allow_implicit_invocation: true

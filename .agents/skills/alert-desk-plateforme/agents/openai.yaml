@@ -1,0 +1,6 @@
+interface:
+  display_name: Alert Desk · Plateforme et connecteurs
+  short_description: Comprendre les écrans et les flux de données
+  default_prompt: $alert-desk-plateforme explique pourquoi mes positions et ma NAV diffèrent.
+policy:
+  allow_implicit_invocation: true

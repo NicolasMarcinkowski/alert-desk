@@ -1,0 +1,6 @@
+interface:
+  display_name: Alert Desk · Radar et chandeliers
+  short_description: Reproduire un signal et ses conditions horaires
+  default_prompt: $alert-desk-radar décompose le dernier signal en 15 minutes et vérifie son éligibilité.
+policy:
+  allow_implicit_invocation: true

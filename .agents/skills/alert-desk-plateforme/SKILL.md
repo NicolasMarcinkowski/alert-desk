@@ -1,0 +1,39 @@
+---
+name: alert-desk-plateforme
+description: Expliquer Alert Desk en français, retrouver la provenance des chiffres et diagnostiquer les écrans, les connecteurs IBKR, les alertes et les synchronisations. Utiliser aussi pour présenter les changements déjà livrés.
+---
+
+# Expliquer Alert Desk
+
+Partir du besoin concret et de l’écran. Lire les fichiers depuis la racine du dépôt. Pour une question sur la production, comparer le code de travail, le SHA publié et le dernier déploiement vérifié. Consulter `git status -sb` et `git log -8 --oneline`. Les fichiers non suivis et les services optionnels exigent une vérification distincte.
+
+## Parcours et sources
+
+| Besoin | Écran et fichiers à examiner | Point à vérifier |
+|---|---|---|
+| Accès | `/login`, `src/lib/auth.ts`, `src/proxy.ts` | Google, session, liste ALLOWED_EMAILS, même nom de domaine HTTPS et callback Google. Un cookie présent ne prouve pas une session valide. |
+| Accueil | `src/app/(app)/page.tsx`, `src/components/dashboard/` | NAV importée, P&L estimé, SPY/QQQ journaliers Yahoo. 1 semaine, 1 mois, 3 mois représentent 5, 21, 63 séances. Vérifier la date disponible. |
+| Portefeuille | `/positions`, `/journal`, `/analytics`, `src/lib/db/queries.ts`, `src/lib/sync/` | Distinguer exécution, position, aller-retour reconstitué, frais, devise et instant du relevé. La saisie manuelle et les annotations doivent être sauvegardées. |
+| Surveillance | `/watchlist`, `/alertes`, `src/lib/engine/`, `src/app/api/stream/route.ts` | Suivre abonnement, cache, évaluation, réarmement, diffusion SSE filtrée par utilisateur puis livraison. Le proxy doit laisser passer le flux sans mise en tampon. |
+| Analyse | `/options`, `/radar`, `src/lib/options/`, `src/lib/radar/` | Distinguer la chaîne d’options, le scanner de bougies et les notifications optatives du radar. |
+| Préférences | `/reglages?tab=connecteurs`, `/reglages?tab=notifs` | Canaux Telegram et Discord activés individuellement. Les cases du Radar sont une seconde préférence. |
+| Travaux locaux | `src/app/(app)/setups/`, `src/lib/setups/` si présents | Vérifier les fichiers suivis et les migrations avant d’annoncer la disponibilité de Setups ou du capital utilisateur. |
+
+## Distinguer les quatre flux
+
+1. **Flex Web Service** importe les relevés. Suivre `src/components/settings/ConnectorsPanel.tsx` → `src/app/api/accounts/test-credentials/route.ts` → `src/lib/flex/client.ts` → `src/lib/flex/parser.ts` → `src/lib/sync/orchestrator.ts`. Un seul ID suffit au test. Le numéro de demande Activity et celui des confirmations sont distincts. La clé est le jeton Flex. Un test valide SendRequest uniquement. Vérifier ensuite GetStatement, le compte, les lignes importées et les dates.
+2. **IB Gateway** est facultatif. `infra/ibkr/feed.py` produit les clôtures de 5 secondes SPY/QQQ en séance régulière. `/api/market/ibkr` réserve l’accès à IBKR_OWNER_EMAIL et écarte les données de plus de 25 secondes. Ce flux ne couvre pas automatiquement les positions ou le radar.
+3. **Moteur de cours** dans `src/lib/engine/runtime.ts`. Finnhub si disponible, Yahoo en complément. Vérifier le fournisseur et le retard de la cotation concernée avant de la qualifier de temps réel.
+4. **Radar** démarré par `src/instrumentation.ts`. Historique Yahoo, titres Finnhub et commentaire OpenAI optionnel. Le portefeuille personnel ne sert pas au calcul du score.
+
+## Diagnostic Flex
+
+Dans le portail, ouvrir Performance & Rapports → Flex Queries. Le bouton d’information du modèle affiche le numéro de demande. Dans Flex Web Service Configuration, le propriétaire saisit son jeton directement dans le formulaire sécurisé. Exclure les secrets, les paramètres d’URL et les relevés bruts des comptes rendus.
+
+Pour Activity, vérifier XML, dates yyyyMMdd, heure HHmmss, séparateur point-virgule et fenêtre glissante de cinq jours. Contrôler les sections Transactions au niveau Exécution, Positions ouvertes au niveau Récapitulatif, Rapport cash par devise, Transactions cash détaillées, Opérations sur titres, NAV en devise de base, Modification de la NAV. Vérifier notamment conid, symbol, fifoPnlRealized, transactionID et reportDate selon la section. Pour les confirmations intrajournalières, utiliser un modèle distinct sur la journée.
+
+Distinguer erreur HTTP locale, refus du fournisseur et erreur métier XML. Lire le statut du POST et le détail du rapport séparément. Le code HTTP 403 reçu en amont en décembre 2026 a disparu avec les en-têtes standard de fetch. Reproduire avant de généraliser. Un tableau vide après succès exige un contrôle de période, des identifiants de compte et des champs parsés.
+
+## Historique vérifiable
+
+Voir [les livraisons repères](references/livraisons.md) pour raconter ce qui a changé. Donner un résultat observable et la prochaine vérification utile. Éviter les annonces de mise en service fondées uniquement sur le dépôt.

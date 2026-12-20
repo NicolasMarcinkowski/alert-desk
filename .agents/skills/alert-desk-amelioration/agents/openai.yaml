@@ -1,0 +1,6 @@
+interface:
+  display_name: Alert Desk · Amélioration continue
+  short_description: Réviser les skills et évaluer les stratégies
+  default_prompt: $alert-desk-amelioration analyse le diff et mets à jour les connaissances concernées.
+policy:
+  allow_implicit_invocation: true
