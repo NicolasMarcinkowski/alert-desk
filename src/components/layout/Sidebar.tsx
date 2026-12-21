@@ -102,6 +102,28 @@ const ANALYSE: NavItem[] = [
       </svg>
     ),
   },
+  {
+    href: NAV_ANALYSE[3].href,
+    label: NAV_ANALYSE[3].label,
+    icon: (
+      <svg {...iconProps}>
+        <path d="M12 2L2 7l10 5 10-5-10-5z" />
+        <path d="M2 12l10 5 10-5" />
+        <path d="M2 17l10 5 10-5" />
+      </svg>
+    ),
+  },
+  {
+    href: NAV_ANALYSE[4].href,
+    label: NAV_ANALYSE[4].label,
+    icon: (
+      <svg {...iconProps}>
+        <circle cx="12" cy="12" r="8" />
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 2v2M12 20v2M2 12h2M20 12h2" />
+      </svg>
+    ),
+  },
 ];
 
 function NavLink({

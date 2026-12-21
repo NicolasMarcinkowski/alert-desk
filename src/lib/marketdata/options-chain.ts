@@ -17,6 +17,7 @@ import {
   type OptionLeg,
   type OptionsChain,
 } from "@/lib/options/analysis";
+import { lastUsTradingDay } from "@/lib/options/iv-rank";
 
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
@@ -75,12 +76,20 @@ async function getSession(force = false): Promise<YahooSession | null> {
 
 function toLegs(arr: unknown): OptionLeg[] {
   if (!Array.isArray(arr)) return [];
+  const num = (v: unknown): number | null => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
   return arr
     .map((o) => ({
       strike: Number((o as Record<string, unknown>).strike),
       openInterest: Number((o as Record<string, unknown>).openInterest ?? 0),
       volume: Number((o as Record<string, unknown>).volume ?? 0),
       iv: Number((o as Record<string, unknown>).impliedVolatility ?? 0),
+      // Fourchette conservée pour les contrôles de spread (null si absente —
+      // fréquent hors séance sur les strikes peu traités)
+      bid: num((o as Record<string, unknown>).bid),
+      ask: num((o as Record<string, unknown>).ask),
     }))
     .filter((l) => Number.isFinite(l.strike) && l.strike > 0);
 }
@@ -117,7 +126,7 @@ export async function fetchOptionsChain(
     } | null;
     const result = data?.optionChain?.result?.[0] as
       | {
-          quote?: { regularMarketPrice?: number };
+          quote?: { regularMarketPrice?: number; regularMarketTime?: number };
           options?: Array<{
             expirationDate?: number;
             calls?: unknown;
@@ -129,6 +138,18 @@ export async function fetchOptionsChain(
     const opt = result?.options?.[0];
     if (!result || !spot || !opt || !opt.expirationDate) return null;
     const expMs = Number(opt.expirationDate) * 1000;
+    // Jour de bourse de la donnée : le regularMarketTime Yahoo (epoch s) fait
+    // foi — un fetch du week-end reste daté du vendredi. Repli calendaire si
+    // le champ manque OU est aberrant (une date future empoisonnerait le tri
+    // `orderBy dataDate desc` de l'IV rank pour un an).
+    const marketTime = Number(result.quote?.regularMarketTime);
+    const marketMs = marketTime * 1000;
+    const dataDate =
+      Number.isFinite(marketTime) &&
+      marketTime > 0 &&
+      marketMs < Date.now() + 24 * 60 * 60 * 1000
+        ? new Date(marketMs).toISOString().slice(0, 10)
+        : lastUsTradingDay(Date.now());
     return {
       symbol: sym,
       spot,
@@ -137,6 +158,7 @@ export async function fetchOptionsChain(
       calls: toLegs(opt.calls),
       puts: toLegs(opt.puts),
       asOf: Date.now(),
+      dataDate,
     };
   }
   return null;

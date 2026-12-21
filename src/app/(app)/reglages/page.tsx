@@ -10,12 +10,14 @@ import {
   NotificationsPanel,
   type ChannelsState,
 } from "@/components/settings/NotificationsPanel";
+import { TradingPanel } from "@/components/settings/TradingPanel";
 
 export const dynamic = "force-dynamic";
 
 const TABS = [
   { key: "connecteurs", label: "Connecteurs" },
   { key: "notifs", label: "Notifications" },
+  { key: "trading", label: "Trading" },
   { key: "allowlist", label: "Allowlist" },
 ] as const;
 
@@ -29,7 +31,7 @@ export default async function ReglagesPage({
   const session = await auth();
   const { tab: tabParam } = await searchParams;
   const tab: TabKey =
-    tabParam === "notifs" || tabParam === "allowlist"
+    tabParam === "notifs" || tabParam === "trading" || tabParam === "allowlist"
       ? tabParam
       : "connecteurs";
 
@@ -60,6 +62,7 @@ export default async function ReglagesPage({
         <ConnectorsTab userId={session!.user.id} />
       ) : null}
       {tab === "notifs" ? <NotifsTab userId={session!.user.id} /> : null}
+      {tab === "trading" ? <TradingTab userId={session!.user.id} /> : null}
       {tab === "allowlist" ? <AllowlistTab /> : null}
     </div>
   );
@@ -102,6 +105,14 @@ async function NotifsTab({ userId }: { userId: string }) {
     discord: { configured: dbChannels.some((c) => c.type === "DISCORD") },
   };
   return <NotificationsPanel channels={channels} />;
+}
+
+async function TradingTab({ userId }: { userId: string }) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { capital: true },
+  });
+  return <TradingPanel capital={user?.capital?.toString() ?? null} />;
 }
 
 function AllowlistTab() {

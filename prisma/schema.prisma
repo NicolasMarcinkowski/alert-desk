@@ -31,6 +31,8 @@ model User {
   emailVerified DateTime? @map("email_verified")
   image         String?
   createdAt     DateTime  @default(now()) @map("created_at")
+  /// Capital de référence pour le sizing des setups (devise de base, saisi par l'utilisateur)
+  capital       Decimal?  @db.Decimal(18, 4)
 
   accounts             Account[]
   sessions             Session[]
@@ -251,6 +253,109 @@ model AlertEvent {
   @@index([alertRuleId, triggeredAt])
   @@index([triggeredAt])
   @@map("alert_events")
+  @@schema("app")
+}
+
+enum SetupDirection {
+  CALL
+  PUT
+
+  @@schema("app")
+}
+
+enum SetupState {
+  /// Émis en fin de séance, entrée pas encore constatée
+  SIGNALED
+  /// Entrée (modélisée) constatée — suivi stop/target en cours
+  ACTIVE
+  /// Annulé avant/à l'entrée (gap d'ouverture, fenêtre d'entrée expirée)
+  CANCELLED
+  STOPPED
+  TARGET
+  TIME_STOP
+
+  @@schema("app")
+}
+
+/// Signal de setup émis par le scanner (paper tracking : CHAQUE signal est
+/// journalisé, pris ou non, et son issue est mesurée sur les bougies
+/// suivantes — hit rate et espérance par stratégie se lisent en base).
+/// Global (pas de userId) : un signal de marché est le même pour tous,
+/// le sizing se calcule à l'affichage avec le capital de chacun.
+model Setup {
+  id              String         @id @default(uuid())
+  /// Clé stable de stratégie (pullback_ema20, donchian_55, …) — jamais renommée
+  strategy        String
+  symbol          String
+  direction       SetupDirection
+  state           SetupState     @default(SIGNALED)
+  /// Niveau d'entrée THÉORIQUE (ancre des stops/targets, pas le prix d'exécution)
+  entry           Decimal        @db.Decimal(18, 6)
+  stop            Decimal        @db.Decimal(18, 6)
+  target1         Decimal        @map("target_1") @db.Decimal(18, 6)
+  target2         Decimal?       @map("target_2") @db.Decimal(18, 6)
+  timeStopDays    Int            @map("time_stop_days")
+  /// Sémantique d'entrée : signal_close (clôture du signal), next_open
+  /// (ouverture du lendemain, inconditionnelle hors anti-gap), level_cross
+  /// (niveau à franchir sous entry_window_days séances)
+  entryMode       String         @default("signal_close") @map("entry_mode")
+  /// Fenêtre de franchissement (séances) — pertinent pour level_cross seulement
+  entryWindowDays Int            @map("entry_window_days")
+  /// Annulation si gap d'ouverture au-delà de ± k × ATR (0 = pas de règle)
+  cancelGapAtr    Decimal        @map("cancel_gap_atr") @db.Decimal(10, 4)
+  /// "levels" (stop/target fixes) ou "close_above_sma5" (sortie Connors S5)
+  exitRule        String         @map("exit_rule")
+  riskPct         Decimal        @map("risk_pct") @db.Decimal(10, 4)
+  deltaAssumed    Decimal        @map("delta_assumed") @db.Decimal(10, 4)
+  optionAdvice    String         @map("option_advice")
+  /// ATR(14) figé au signal — sert aux règles de gap à la mesure
+  atrAtSignal     Decimal        @map("atr_at_signal") @db.Decimal(18, 6)
+  /// Valeurs des filtres figées au signal (audit / anti-overfitting)
+  context         Json?
+  /// Jour de bourse du signal (yyyy-mm-dd) — dédup + ancre de mesure
+  signalDay       String         @map("signal_day")
+  signaledAt      DateTime       @default(now()) @map("signaled_at")
+  /// Notification envoyée avec succès — null = à (re)tenter au prochain run
+  notifiedAt      DateTime?      @map("notified_at")
+  activatedAt     DateTime?      @map("activated_at")
+  resolvedAt      DateTime?      @map("resolved_at")
+  /// Issue mesurée en multiples de R (−1 = stop plein) — null tant qu'ouvert
+  outcomeR        Decimal?       @map("outcome_r") @db.Decimal(10, 4)
+  /// Détail de résolution : stop, target1, time_stop, gap_cancel, entry_window
+  resolution      String?
+
+  @@unique([strategy, symbol, signalDay])
+  @@index([state])
+  @@index([signaledAt])
+  @@map("setups")
+  @@schema("app")
+}
+
+/// Photo nightly des métriques options par symbole — la mémoire qui rend
+/// possibles IV rank, percentiles put/call et stabilité des murs (les seuils
+/// absolus des stratégies sont provisoires tant qu'il n'y a pas ~60 séances).
+/// Écrit par /api/cron/nightly, upsert idempotent par (symbol, data_date).
+model OptionsSnapshot {
+  id         String   @id @default(uuid())
+  symbol     String
+  /// Jour de bourse US de la donnée (yyyy-mm-dd) — PAS la date du fetch :
+  /// l'OI est publié après la clôture, le cron de 08h Paris lit la veille.
+  dataDate   String   @map("data_date")
+  spot       Decimal  @db.Decimal(18, 6)
+  /// Expiration analysée (la plus proche) — les métriques portent sur elle
+  expiry     String
+  atmIv      Decimal? @map("atm_iv") @db.Decimal(10, 6)
+  totalGex   Decimal  @map("total_gex") @db.Decimal(24, 4)
+  gammaFlip  Decimal? @map("gamma_flip") @db.Decimal(18, 6)
+  putCallOi  Decimal? @map("put_call_oi") @db.Decimal(10, 4)
+  putCallVol Decimal? @map("put_call_vol") @db.Decimal(10, 4)
+  callWall   Decimal? @map("call_wall") @db.Decimal(18, 6)
+  putWall    Decimal? @map("put_wall") @db.Decimal(18, 6)
+  maxPain    Decimal? @map("max_pain") @db.Decimal(18, 6)
+  capturedAt DateTime @default(now()) @map("captured_at")
+
+  @@unique([symbol, dataDate])
+  @@map("options_snapshots")
   @@schema("app")
 }
 

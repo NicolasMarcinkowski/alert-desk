@@ -20,6 +20,9 @@ export interface OptionLeg {
   openInterest: number;
   volume: number;
   iv: number; // décimal (0.18 = 18 %)
+  /** Fourchette Yahoo (null si absente) — sert aux contrôles de spread. */
+  bid: number | null;
+  ask: number | null;
 }
 
 export interface OptionsChain {
@@ -30,8 +33,14 @@ export interface OptionsChain {
   expiry: string; // yyyy-mm-dd
   calls: OptionLeg[];
   puts: OptionLeg[];
-  /** epoch ms de la donnée (fraîcheur) */
+  /** epoch ms du FETCH — ne dit rien de l'âge de la donnée, voir dataDate */
   asOf: number;
+  /**
+   * Jour de bourse de la donnée (yyyy-mm-dd, dérivé du regularMarketTime
+   * Yahoo) — un refetch du week-end ne « rajeunit » plus des données de
+   * vendredi. En séance, l'OI reste celui de la veille (publication EOD).
+   */
+  dataDate: string;
 }
 
 export interface GexStrike {
@@ -43,7 +52,10 @@ export interface OptionsAnalysis {
   symbol: string;
   spot: number;
   expiry: string;
+  /** epoch ms du FETCH — pour l'âge réel de la donnée, voir dataDate */
   asOf: number;
+  /** Jour de bourse de la donnée (yyyy-mm-dd) — cf. OptionsChain.dataDate */
+  dataDate: string;
   /** GEX net total (unités : $ / point d'indice, échelle indicative) */
   totalGex: number;
   gexByStrike: GexStrike[];
@@ -184,6 +196,7 @@ export function analyzeOptions(chain: OptionsChain): OptionsAnalysis {
     spot: chain.spot,
     expiry: chain.expiry,
     asOf: chain.asOf,
+    dataDate: chain.dataDate,
     totalGex,
     gexByStrike,
     gammaFlip: gammaFlip(gexByStrike),

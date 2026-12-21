@@ -27,7 +27,7 @@ import { dispatchToUser } from "@/lib/notify/dispatch";
 import { formatSignedMoney } from "@/lib/utils/format";
 import type { Quote } from "@/lib/marketdata/types";
 import { getBars } from "@/lib/marketdata/bar-cache";
-import type { Bar } from "@/lib/marketdata/bars";
+import { closesWithLive, completedBars } from "@/lib/marketdata/bar-series";
 import { rsi, sma, highest, lowest } from "@/lib/indicators";
 import { getCachedAnalysis } from "@/lib/marketdata/options-chain";
 import { sseHub } from "./sse-hub";
@@ -62,28 +62,6 @@ interface IndicatorParams {
   period?: number;
   fast?: number;
   slow?: number;
-}
-
-/** Séries de clôtures avec la bougie du jour remplacée par le dernier cours. */
-function closesWithLive(bars: Bar[], last: number): number[] {
-  const closes = bars.map((b) => b.c);
-  if (closes.length === 0) return [last];
-  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-  if (dayOf(bars[bars.length - 1].t) === dayOf(Date.now())) {
-    closes[closes.length - 1] = last; // bougie du jour en formation
-  } else {
-    closes.push(last); // nouvelle séance pas encore dans le relevé
-  }
-  return closes;
-}
-
-/** Bougies déjà clôturées (exclut la bougie du jour en formation). */
-function completedBars(bars: Bar[]): Bar[] {
-  if (bars.length === 0) return bars;
-  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-  return dayOf(bars[bars.length - 1].t) === dayOf(Date.now())
-    ? bars.slice(0, -1)
-    : bars;
 }
 
 function clampInt(

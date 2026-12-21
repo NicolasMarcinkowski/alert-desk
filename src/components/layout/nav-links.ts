@@ -11,6 +11,7 @@ export const NAV_ANALYSE = [
   { href: "/watchlist", label: "Watchlist" },
   { href: "/analytics", label: "Analytics" },
   { href: "/options", label: "Options" },
+  { href: "/setups", label: "Setups" },
 ] as const;
 
 export const RADAR_LINK = { href: "/radar", label: "Radar" } as const;
@@ -19,6 +20,8 @@ export const NAV_MOBILE_MORE = [
   RADAR_LINK,
   { href: "/watchlist", label: "Watchlist" },
   { href: "/analytics", label: "Analytics" },
+  { href: "/options", label: "Options" },
+  { href: "/setups", label: "Setups" },
   { href: "/reglages", label: "Réglages" },
 ] as const;
 

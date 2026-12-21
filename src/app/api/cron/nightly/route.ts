@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db/client";
 import { runSync } from "@/lib/sync/orchestrator";
+import { captureOptionsSnapshots } from "@/lib/options/snapshot";
+import { SETUPS_UNIVERSE } from "@/lib/setups/strategies";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 
 export const maxDuration = 300;
@@ -35,8 +37,18 @@ export async function GET(request: Request) {
     }),
   ]);
 
+  // Photo options de la séance écoulée (IV rank, percentiles P/C, stabilité
+  // des murs) — fail-loud : les symboles en échec sont listés dans la réponse.
+  const optionsSnapshots = await captureOptionsSnapshots(
+    SETUPS_UNIVERSE.map((u) => u.symbol)
+  );
+  for (const line of optionsSnapshots.failed) {
+    console.warn(`[nightly] snapshot options: ${line}`);
+  }
+
   return Response.json({
     results,
     purged: { rawStatements: rawPurged.count, syncRuns: runsPurged.count },
+    optionsSnapshots,
   });
 }

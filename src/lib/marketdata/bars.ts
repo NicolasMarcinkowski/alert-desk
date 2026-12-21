@@ -58,34 +58,55 @@ export async function fetchDailyBars(
       if (res.status !== 429 && res.status < 500) return null;
     }
     if (!data) return null;
-    const result = (data as { chart?: { result?: unknown[] } })?.chart
-      ?.result?.[0] as
-      | {
-          timestamp?: unknown;
-          indicators?: { quote?: Array<Record<string, unknown[]>> };
-        }
-      | undefined;
-    const ts: unknown = result?.timestamp;
-    const quote = result?.indicators?.quote?.[0];
-    if (!result || !Array.isArray(ts) || !quote) return null;
-
-    const bars: Bar[] = [];
-    for (let i = 0; i < ts.length; i++) {
-      const c = quote.close?.[i];
-      // Séance sans clôture (jour férié partiel, trou de données) : on saute.
-      if (c == null || !Number.isFinite(Number(c))) continue;
-      const close = Number(c);
-      bars.push({
-        t: Number(ts[i]) * 1000,
-        o: Number(quote.open?.[i] ?? close),
-        h: Number(quote.high?.[i] ?? close),
-        l: Number(quote.low?.[i] ?? close),
-        c: close,
-        v: Number(quote.volume?.[i] ?? 0),
-      });
-    }
-    return bars.length > 0 ? bars : null;
+    return parseChartBars(data);
   } catch {
     return null;
   }
+}
+
+/**
+ * Parse la réponse chart Yahoo en bougies — PURE, exportée pour les tests.
+ *  - séance sans clôture (férié partiel, trou) : sautée ;
+ *  - o/h/l manquants remplacés par le close, volume manquant → 0 ;
+ *  - glitch Yahoo connu : la séance en cours peut apparaître en double
+ *    (snapshot intraday + bougie « live ») — deux entrées le même jour UTC →
+ *    on garde la DERNIÈRE, sinon la copie incomplète passerait pour close.
+ */
+export function parseChartBars(data: unknown): Bar[] | null {
+  const result = (data as { chart?: { result?: unknown[] } })?.chart
+    ?.result?.[0] as
+    | {
+        timestamp?: unknown;
+        indicators?: { quote?: Array<Record<string, unknown[]>> };
+      }
+    | undefined;
+  const ts: unknown = result?.timestamp;
+  const quote = result?.indicators?.quote?.[0];
+  if (!result || !Array.isArray(ts) || !quote) return null;
+
+  const bars: Bar[] = [];
+  for (let i = 0; i < ts.length; i++) {
+    const c = quote.close?.[i];
+    if (c == null || !Number.isFinite(Number(c))) continue;
+    const close = Number(c);
+    const bar: Bar = {
+      t: Number(ts[i]) * 1000,
+      o: Number(quote.open?.[i] ?? close),
+      h: Number(quote.high?.[i] ?? close),
+      l: Number(quote.low?.[i] ?? close),
+      c: close,
+      v: Number(quote.volume?.[i] ?? 0),
+    };
+    const prev = bars[bars.length - 1];
+    if (
+      prev &&
+      new Date(prev.t).toISOString().slice(0, 10) ===
+        new Date(bar.t).toISOString().slice(0, 10)
+    ) {
+      bars[bars.length - 1] = bar;
+    } else {
+      bars.push(bar);
+    }
+  }
+  return bars.length > 0 ? bars : null;
 }

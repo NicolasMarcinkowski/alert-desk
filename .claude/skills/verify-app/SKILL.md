@@ -25,7 +25,21 @@ Délègue de préférence à l'agent `e2e-verifier` (il connaît la méthode). S
 | 6 | psql : positions = exactement les 2 lignes du snapshot ; round-trip AAPL CLOSED avec realized_pnl=47.00, base 43.71 | ✓ |
 | 7 | `GET /api/admin/health` avec token | engine.started=true, subscriptionCount ≥ 2 |
 | 8 | Seed règle d'alerte (MSFT ≥ 450, cooldown 2 s) puis `inject-quote` 449 → 451 → 451 → 448 → 455 | 0 event → 1 event/COOLDOWN → pas de double fire → ARMED → 2 events |
-| 9 | `yarn build` puis `yarn lint` | verts |
+| 9 | `yarn build` puis `yarn lint` | verts — ⚠️ vérifier le **code de sortie** sans pipe (`yarn lint > log 2>&1; echo $?`) : `\| tail` masque un échec |
+
+## Setups (après toute évolution de lib/setups, lib/indicators, bars ou options)
+
+1. Contrôles numériques des fonctions pures (~80 assertions, valeurs calculées à la main) :
+   `for f in test/checks/check-*.ts; do node --experimental-transform-types --loader ./test/checks/alias-loader.mjs "$f"; done` — tout doit finir par « passent ».
+2. ⚠️ Les routes `/api/cron/*` renvoient **404 sous `yarn dev`** (bug Turbopack) — les tester sur build prod : `yarn build && npx next start -p 3004`.
+
+| # | Action | Attendu |
+|---|--------|---------|
+| S1 | `GET /api/cron/setups` sans token | 401 |
+| S2 | Avec `Bearer CRON_SECRET` hors fenêtre de clôture US | `{skipped, reason}` |
+| S3 | Avec token + `?force=true` | JSON `{created, resolved, skips, errors}` — toute donnée manquante (Yahoo 429, bougie du jour absente) DOIT apparaître dans skips/errors, jamais de crash ni de faux signal |
+| S4 | `GET /setups` sans session | 307 → /login |
+| S5 | `GET /api/cron/nightly` avec token | la réponse contient `optionsSnapshots` {captured, failed} |
 
 ## Après
 
