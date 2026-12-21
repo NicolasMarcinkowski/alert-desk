@@ -1,0 +1,194 @@
+/* Contrôle numérique de measureOutcome (mesure unifiée des issues, lot 1 labo)
+ * et de classifyRegime. Valeurs calculées à la main. */
+import { measureOutcome, nyDay } from "../../src/lib/outcomes/measure.ts";
+import { classifyRegime } from "../../src/lib/marketdata/regime.ts";
+import type { SignalInput } from "../../src/lib/outcomes/types.ts";
+
+let failures = 0;
+function check(label: string, got: unknown, want: unknown) {
+  const g = JSON.stringify(got);
+  const w = JSON.stringify(want);
+  if (g !== w) {
+    failures++;
+    console.error(`FAIL ${label}:\n  got  ${g}\n  want ${w}`);
+  } else {
+    console.log(`ok   ${label}`);
+  }
+}
+const near = (x: number | null, y: number, eps = 1e-9) =>
+  x !== null && Math.abs(x - y) < eps;
+
+const STEP = 5 * 60_000;
+const DAY = 86_400_000;
+// Lundi 2 mars 2026 : ouverture US 9:30 ET = 14:30 UTC (heure d'hiver)
+const OPEN = Date.UTC(2026, 2, 2, 14, 30);
+check("nyDay ouverture", nyDay(OPEN), "2026-03-02");
+
+/** Séance régulière synthétique : 78 bougies, prix = 100 + i/10. */
+function session(dayOffset: number, base = 100) {
+  const out = [];
+  for (let i = 0; i < 78; i++) {
+    const p = base + i / 10;
+    out.push({
+      t: OPEN + dayOffset * DAY + i * STEP,
+      o: p,
+      h: p + 0.3,
+      l: p - 0.2,
+      c: p + 0.1,
+      v: 1000,
+    });
+  }
+  return out;
+}
+const day0 = session(0);
+const day1 = session(1, 110);
+const intraday = [...day0, ...day1];
+const daily = [
+  { t: OPEN - 3 * DAY, o: 99, h: 100, l: 98, c: 99.5, v: 1 }, // ven. 27 fév.
+  { t: OPEN, o: 100, h: 108, l: 99.8, c: 107.8, v: 1 }, // lun. 2 mars
+  { t: OPEN + DAY, o: 110, h: 118, l: 109.8, c: 117.8, v: 1 }, // mar. 3 mars
+  { t: OPEN + 2 * DAY, o: 120, h: 128, l: 119.8, c: 127.8, v: 1 }, // mer. 4 mars
+];
+const base: SignalInput = {
+  source: "RADAR",
+  signalId: "s1",
+  symbol: "TEST",
+  strategyKey: "test",
+  strategyVersion: 1,
+  direction: 1,
+  // Détection à 14:46:10 UTC : la bougie 14:40 (i=2) vient de clore à 14:45
+  detectedAt: OPEN + 3 * STEP + 70_000,
+  entry: { kind: "next_open" },
+  costBps: 10,
+  context: {},
+};
+const later = OPEN + 10 * DAY;
+
+// --- next_open, 15m : entrée bougie i=4 (14:50) o=100.4 ; sortie = clôture de
+// la bougie se terminant à 15:05 → bougie 15:00 (i=6) c=100.7.
+// brut = (100.7/100.4 − 1)×100 = 0.29880478… ; net = brut − 0.10
+// chemin i=4..6 : hi = 100.6+0.3 = 100.9 → MFE = 0.498007… ; lo = 100.4−0.2 = 100.2 → MAE = 0.199203…
+{
+  const m = measureOutcome({ signal: base, horizon: "15m", intraday, daily, now: later });
+  check("next_open 15m statut", m.status, "RESOLVED");
+  check("next_open 15m entrée", [m.entryAt, m.entryPrice], [OPEN + 4 * STEP, 100.4]);
+  check("next_open 15m sortie", [m.exitAt, near(m.exitPrice, 100.7)], [OPEN + 7 * STEP, true]);
+  check("next_open 15m brut", near(m.grossReturnPct, (100.7 / 100.4 - 1) * 100), true);
+  check("next_open 15m net", near(m.netReturnPct, (100.7 / 100.4 - 1) * 100 - 0.1), true);
+  check("next_open 15m MFE", near(m.mfePct, (100.9 / 100.4 - 1) * 100), true);
+  check("next_open 15m MAE", near(m.maePct, (1 - 100.2 / 100.4) * 100), true);
+}
+
+// --- signal_close, 1h : entrée = clôture de la bougie i=2 (c=100.3), à 14:45 ;
+// sortie = bougie se terminant à 15:45 → bougie 15:40 (i=14) c=101.5.
+{
+  const m = measureOutcome({
+    signal: { ...base, entry: { kind: "signal_close" } },
+    horizon: "1h", intraday, daily, now: later,
+  });
+  check("signal_close 1h entrée", [m.entryAt, m.entryPrice], [OPEN + 3 * STEP, 100.3]);
+  check("signal_close 1h sortie", [m.exitAt, m.exitPrice], [OPEN + 15 * STEP, 101.5]);
+  check("signal_close 1h brut", near(m.grossReturnPct, (101.5 / 100.3 - 1) * 100), true);
+}
+
+// --- PUT (direction −1) : rendement signé inversé, MFE/MAE échangées
+{
+  const m = measureOutcome({ signal: { ...base, direction: -1 }, horizon: "15m", intraday, daily, now: later });
+  check("baisse 15m brut", near(m.grossReturnPct, -(100.7 / 100.4 - 1) * 100), true);
+  check("baisse 15m MFE = ancienne MAE", near(m.mfePct, (1 - 100.2 / 100.4) * 100), true);
+}
+
+// --- Trou dans le chemin → INSUFFICIENT_DATA après le délai, PENDING avant
+{
+  const holed = intraday.filter((b) => b.t !== OPEN + 5 * STEP);
+  const after = measureOutcome({ signal: base, horizon: "15m", intraday: holed, daily, now: later });
+  check("trou → INSUFFICIENT_DATA", after.status, "INSUFFICIENT_DATA");
+  const soon = measureOutcome({ signal: base, horizon: "15m", intraday: holed, daily, now: OPEN + 8 * STEP });
+  check("trou récent → PENDING", soon.status, "PENDING");
+}
+
+// --- Horizon hors séance : détection à 15:40 ET (i=74), 1h déborde → INSUFFICIENT_DATA
+{
+  const m = measureOutcome({
+    signal: { ...base, detectedAt: OPEN + 74 * STEP + 10 },
+    horizon: "1h", intraday, daily, now: later,
+  });
+  check("1h hors séance", m.status, "INSUFFICIENT_DATA");
+}
+
+// --- close : dernière bougie du jour 0 (i=77) c = 100 + 7.7 + 0.1 = 107.8 ;
+// PENDING tant que la séance n'est pas passée.
+{
+  const m = measureOutcome({ signal: base, horizon: "close", intraday, daily, now: later });
+  check("close sortie", [m.exitAt, near(m.exitPrice, 107.8)], [OPEN + 78 * STEP, true]);
+  const pending = measureOutcome({ signal: base, horizon: "close", intraday, daily, now: OPEN + 70 * STEP });
+  check("close séance en cours → PENDING", pending.status, "PENDING");
+}
+
+// --- 1d next_open : séance de référence = jour 0, sortie = clôture jour 1 (117.8)
+// ; chemin = jours 0..1 → MFE = (118/100.4 − 1)×100
+{
+  const m = measureOutcome({ signal: base, horizon: "1d", intraday, daily, now: later });
+  check("1d next_open sortie", [m.exitAt, m.exitPrice], [OPEN + DAY, 117.8]);
+  check("1d next_open MFE", near(m.mfePct, (118 / 100.4 - 1) * 100), true);
+}
+// --- 1d signal_close : référence = jour 0 (entrée à sa clôture 100.3), sortie
+// jour 1 ; chemin = jour 1 seul → MAE = (1 − 109.8/100.3) < 0 → borné à 0
+{
+  const m = measureOutcome({
+    signal: { ...base, entry: { kind: "signal_close" } },
+    horizon: "1d", intraday, daily, now: later,
+  });
+  check("1d signal_close sortie", m.exitPrice, 117.8);
+  check("1d signal_close MAE bornée", m.maePct, 0);
+}
+// --- 5d : pas assez de séances → PENDING avant délai, INSUFFICIENT après
+{
+  const soon = measureOutcome({ signal: base, horizon: "5d", intraday, daily, now: OPEN + 3 * DAY });
+  check("5d → PENDING", soon.status, "PENDING");
+  const late = measureOutcome({ signal: base, horizon: "5d", intraday, daily, now: OPEN + 40 * DAY });
+  check("5d tardif → INSUFFICIENT_DATA", late.status, "INSUFFICIENT_DATA");
+}
+
+// --- level_cross : niveau 101 franchi par la bougie i=7 (h = 100.7+0.3 = 101.0,
+// o = 100.7 < 101) → entrée au niveau 101 ; niveau 200 → NOT_TRIGGERED après 1 séance
+{
+  const m = measureOutcome({
+    signal: { ...base, entry: { kind: "level_cross", level: 101, windowDays: 1 } },
+    horizon: "15m", intraday, daily, now: later,
+  });
+  check("level_cross entrée", [m.entryAt, m.entryPrice], [OPEN + 7 * STEP, 101]);
+  const gap = measureOutcome({
+    // Gap traversant : niveau 100.35 sous l'ouverture de la première bougie
+    // après détection (i=4, o = 100.4) → tarifé à l'ouverture 100.4, pas au niveau
+    signal: { ...base, entry: { kind: "level_cross", level: 100.35, windowDays: 1 } },
+    horizon: "15m", intraday, daily, now: later,
+  });
+  check("level_cross gap traversant → ouverture", gap.entryPrice, 100.4);
+  const never = measureOutcome({
+    signal: { ...base, entry: { kind: "level_cross", level: 200, windowDays: 1 } },
+    horizon: "15m", intraday, daily, now: later,
+  });
+  check("level_cross jamais → NOT_TRIGGERED", never.status, "NOT_TRIGGERED");
+}
+
+// --- Régime : 220 clôtures montantes, faible vol → BULL_LOW_VOL ; 150 → UNKNOWN ;
+// clôtures descendantes → BEAR ; forte vol alternée → HIGH_VOL
+{
+  const asOf = OPEN + 300 * DAY;
+  const mk = (n: number, f: (i: number) => number) =>
+    Array.from({ length: n }, (_, i) => ({ t: OPEN + i * DAY, o: 0, h: 0, l: 0, c: f(i), v: 0 }));
+  check("régime bull low", classifyRegime(mk(220, (i) => 100 + i * 0.1), asOf), "BULL_LOW_VOL");
+  check("régime unknown", classifyRegime(mk(150, (i) => 100 + i), asOf), "UNKNOWN");
+  check("régime bear low", classifyRegime(mk(220, (i) => 300 - i * 0.1), asOf), "BEAR_LOW_VOL");
+  check("régime bull high", classifyRegime(mk(220, (i) => 100 + i + (i % 2 ? 8 : -8)), asOf), "BULL_HIGH_VOL");
+  // Les clôtures du jour NY de asOf (et après) sont ignorées : série de 200 dont
+  // la dernière est le jour même → 199 utilisables → UNKNOWN
+  check("régime ignore le jour courant", classifyRegime(mk(200, (i) => 100 + i), OPEN + 199 * DAY + 3600_000), "UNKNOWN");
+}
+
+if (failures) {
+  console.error(`${failures} contrôle(s) en échec`);
+  process.exit(1);
+}
+console.log("Tous les contrôles outcomes/regime passent.");

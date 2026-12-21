@@ -25,6 +25,8 @@ import { ivRankFor } from "@/lib/options/snapshot";
 import { dispatchToUser } from "@/lib/notify/dispatch";
 import { requestSubscriptionRefresh } from "@/lib/engine/runtime";
 import { replaySetup } from "./replay";
+import { registerSignal } from "@/lib/outcomes/repository";
+import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { desiredLevelAlerts } from "./level-alerts";
 import {
   SETUPS_UNIVERSE,
@@ -434,6 +436,41 @@ export async function runSetupsScan(): Promise<ScanSummary> {
       }
 
       summary.created.push(`${symbol} ${key} ${result.direction}`);
+      // Issues multi-horizons unifiées (labo) — complément du suivi stop/target
+      // en R ; un échec ici ne doit pas bloquer la notification.
+      try {
+        await registerSignal(
+          {
+            source: "SETUPS",
+            signalId: created.id,
+            symbol,
+            strategyKey: key,
+            strategyVersion: 1,
+            direction: result.direction === "CALL" ? 1 : -1,
+            detectedAt: Date.now(),
+            entry:
+              result.entryMode === "level_cross"
+                ? {
+                    kind: "level_cross",
+                    level: result.entry,
+                    windowDays: result.entryWindowDays,
+                  }
+                : { kind: result.entryMode },
+            costBps: DEFAULT_COST_BPS,
+            context: {
+              entry: result.entry,
+              stop: result.stop,
+              target1: result.target1,
+              atrAtSignal: result.atrAtSignal,
+            },
+          },
+          barsBySymbol.get("SPY") ?? null
+        );
+      } catch (e) {
+        summary.errors.push(
+          `${symbol} ${key}: issues multi-horizons non enregistrées (${e instanceof Error ? e.message : e})`
+        );
+      }
       try {
         await notifyUsers(buildMessage(created));
         await prisma.setup.update({

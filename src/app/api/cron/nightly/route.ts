@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db/client";
 import { runSync } from "@/lib/sync/orchestrator";
 import { captureOptionsSnapshots } from "@/lib/options/snapshot";
 import { SETUPS_UNIVERSE } from "@/lib/setups/strategies";
+import { resolvePendingOutcomes } from "@/lib/outcomes/repository";
+import { pruneIntradayBars } from "@/lib/marketdata/intraday-store";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 
 export const maxDuration = 300;
@@ -46,9 +48,20 @@ export async function GET(request: Request) {
     console.warn(`[nightly] snapshot options: ${line}`);
   }
 
+  // Issues de signaux (radar ∪ setups) : mesure des horizons désormais clos,
+  // puis purge des bougies 5 min au-delà de la rétention (2 ans).
+  const outcomes = await resolvePendingOutcomes();
+  for (const line of outcomes.errors) console.warn(`[nightly] issues: ${line}`);
+  const intradayPurged = await pruneIntradayBars();
+
   return Response.json({
     results,
-    purged: { rawStatements: rawPurged.count, syncRuns: runsPurged.count },
+    purged: {
+      rawStatements: rawPurged.count,
+      syncRuns: runsPurged.count,
+      intradayBars: intradayPurged,
+    },
     optionsSnapshots,
+    outcomes,
   });
 }

@@ -1,5 +1,6 @@
 import type { Bar } from "@/lib/marketdata/bars";
 import { fetchIntradayBars } from "@/lib/marketdata/intraday-bars";
+import { saveIntradayBars } from "@/lib/marketdata/intraday-store";
 import { clean, step, type Article } from "./patterns";
 
 const MONTH_MS = 30 * 86400000;
@@ -25,7 +26,13 @@ export async function prices(symbol: string) {
   // était fraîche (le relevé daterait à tort de maintenant) — le cache reste.
   if (!fresh) throw Error("Source de cours indisponible");
   const bars = cached?.bars ?? new Map<number, Bar>();
-  for (const b of fresh) if (b.t + step <= now) bars.set(b.t, b);
+  const completed = fresh.filter((b) => b.t + step <= now);
+  for (const b of completed) bars.set(b.t, b);
+  // Mémoire longue des backtests (table intraday_bars) — idempotent, et un
+  // échec d'écriture ne doit jamais empêcher le scan.
+  await saveIntradayBars(symbol, "5m", completed, "yahoo", now).catch((e) =>
+    console.warn("[radar] persistance des bougies impossible", symbol, e instanceof Error ? e.message : e),
+  );
   for (const t of bars.keys()) if (t < now - MONTH_MS) bars.delete(t);
   series().set(symbol, { bars, fetchedAt: now });
   const result = clean([...bars.values()], now);

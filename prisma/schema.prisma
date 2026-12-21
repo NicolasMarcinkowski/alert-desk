@@ -846,3 +846,114 @@ model RadarSubscription {
   @@map("radar_subscriptions")
   @@schema("app")
 }
+
+// =============================================================================
+// Lot 1 « labo » (déc. 2026) — donnée avant la page : bougies 5 min persistées
+// + issues de signaux unifiées (radar ∪ setups), mesurées par UNE fonction pure
+// (`lib/outcomes/measure.ts`). Contrat TypeScript : `lib/outcomes/types.ts`.
+// =============================================================================
+
+/// Bougie intraday TERMINÉE (séance régulière US) — on ne stocke jamais une
+/// bougie en cours, d'où l'absence de colonne de complétude. Yahoo ne sert que
+/// 60 jours de 5 min : cette table est la seule mémoire longue des backtests.
+model IntradayBar {
+  symbol    String
+  /// "5m" (seul intervalle écrit aujourd'hui)
+  interval  String
+  /// Ouverture de la bougie (UTC)
+  t         DateTime
+  open      Decimal  @db.Decimal(18, 6)
+  high      Decimal  @db.Decimal(18, 6)
+  low       Decimal  @db.Decimal(18, 6)
+  close     Decimal  @db.Decimal(18, 6)
+  volume    BigInt
+  provider  String
+  fetchedAt DateTime @map("fetched_at")
+
+  @@id([symbol, interval, t])
+  @@index([symbol, t])
+  @@map("intraday_bars")
+  @@schema("app")
+}
+
+enum OutcomeSource {
+  RADAR
+  SETUPS
+
+  @@schema("app")
+}
+
+enum OutcomeStatus {
+  /// Données pas encore disponibles (horizon futur, bougies à venir)
+  PENDING
+  RESOLVED
+  /// Données attendues mais absentes (trou, hors séance) — jamais extrapolé
+  INSUFFICIENT_DATA
+  /// level_cross : niveau jamais franchi dans la fenêtre
+  NOT_TRIGGERED
+
+  @@schema("app")
+}
+
+/// Régime calculé avec les SEULES données disponibles à la détection
+/// (clôtures journalières SPY strictement antérieures au jour NY du signal).
+enum MarketRegime {
+  BULL_LOW_VOL
+  BULL_HIGH_VOL
+  BEAR_LOW_VOL
+  BEAR_HIGH_VOL
+  UNKNOWN
+
+  @@schema("app")
+}
+
+/// Une ligne par (signal, horizon, version d'exécution). Les deux moteurs
+/// écrivent ici, une seule page /labo lit. Les rendements sont en %, nets des
+/// coûts en points de base (aller-retour). Rien n'est recalculé a posteriori
+/// quand une règle change : on incrémente strategy_version / execution_version.
+model SignalOutcome {
+  id               String        @id @default(uuid())
+  source           OutcomeSource
+  /// id du signal dans sa table d'origine (radar_signals.id ou setups.id)
+  signalId         String        @map("signal_id")
+  symbol           String
+  strategyKey      String        @map("strategy_key")
+  strategyVersion  Int           @map("strategy_version")
+  /// Version du modèle de mesure (`EXECUTION_VERSION` dans lib/outcomes/types.ts)
+  executionVersion Int           @map("execution_version")
+  /// "15m" | "1h" | "close" | "1d" | "5d" | "20d"
+  horizon          String
+  /// +1 hausse, −1 baisse
+  direction        Int
+  regime           MarketRegime
+  /// Instant de détection EFFECTIVE (pas la fin de bougie) — base de next_open
+  detectedAt       DateTime      @map("detected_at")
+  /// "signal_close" | "next_open" | "level_cross"
+  entryRule        String        @map("entry_rule")
+  entryLevel       Decimal?      @map("entry_level") @db.Decimal(18, 6)
+  entryWindowDays  Int           @default(0) @map("entry_window_days")
+  costBps          Decimal       @map("cost_bps") @db.Decimal(10, 4)
+  status           OutcomeStatus @default(PENDING)
+  entryAt          DateTime?     @map("entry_at")
+  entryPrice       Decimal?      @map("entry_price") @db.Decimal(18, 6)
+  exitAt           DateTime?     @map("exit_at")
+  exitPrice        Decimal?      @map("exit_price") @db.Decimal(18, 6)
+  grossReturnPct   Decimal?      @map("gross_return_pct") @db.Decimal(12, 6)
+  netReturnPct     Decimal?      @map("net_return_pct") @db.Decimal(12, 6)
+  /// Excursions favorable / défavorable en % (≥ 0), sur le chemin entrée→sortie
+  mfePct           Decimal?      @map("mfe_pct") @db.Decimal(12, 6)
+  maePct           Decimal?      @map("mae_pct") @db.Decimal(12, 6)
+  /// Raison lisible du statut (trou de données, hors séance…)
+  detail           String?
+  /// Contexte figé au signal (score, figures, volume…) — audit, jamais relu pour mesurer
+  context          Json
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  @@unique([source, signalId, horizon, executionVersion])
+  @@index([strategyKey, strategyVersion, status])
+  @@index([symbol, detectedAt])
+  @@index([status])
+  @@map("signal_outcomes")
+  @@schema("app")
+}
