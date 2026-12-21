@@ -102,6 +102,9 @@ jobs:
             for attempt in $(seq 1 36); do
               if docker compose "$@" exec -T app wget -q -O /dev/null http://127.0.0.1:3000/login; then
                 echo "Alert Desk is responding"
+                # Le NAS ne tire que :latest → l'ancienne image devient dangling.
+                # Rollback possible en tirant un tag SHA depuis GHCR.
+                docker image prune -f
                 exit 0
               fi
               sleep 5

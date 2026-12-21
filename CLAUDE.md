@@ -21,9 +21,11 @@ yarn prisma:generate        # régénère le client + index.ts re-export
 - `lib/manual-orders.ts` — saisie manuelle : exécutions sur comptes `broker=MANUAL` uniquement, puis reconcile + round-trips.
 - `lib/flex/` — client Flex IBKR (SendRequest/GetStatement, backoff 1019) + parser XML (deux dialectes) + timezones.
 - `lib/sync/` — orchestrateur (SyncRun, cooldown, mutex, sweep), import idempotent (`dedupeKey`), `reconcile.ts` (positions : snapshot autoritaire + intraday estimé), `round-trips.ts` (builder + P&L PRU moyen pour source MANUAL).
-- `lib/marketdata/` — providers (Finnhub live si clé, Yahoo différé fallback), registry par priorité, cache mémoire (EventEmitter), rate limiter. `bars.ts` = bougies journalières OHLCV (Yahoo chart, fallback query1→query2, range 2 ans) + `bar-cache.ts` (cache mémoire) pour les alertes d'analyse technique.
+- `lib/marketdata/` — providers (Finnhub live si clé, Yahoo différé fallback), registry par priorité, cache mémoire (EventEmitter), rate limiter. `yahoo-chart.ts` = transport Yahoo chart **partagé** (query1→query2, limiteur 20/min, disjoncteur 429 — tout nouvel appel chart passe par là) ; `bars.ts` = bougies journalières (parseur avec dédup par jour UTC, range 2 ans) + `bar-cache.ts` pour les alertes d'analyse technique ; `intraday-bars.ts` = bougies 5 min **sans** dédup (radar — le parseur journalier écraserait l'intraday).
 - `lib/indicators/` — SMA/EMA/RSI (Wilder)/ATR/highest/lowest/stdev/realizedVol/streak, fonctions pures (aucune I/O). Alertes indicateur (RSI, croisement MM = vrai franchissement veille→live, cassure plus-haut/bas N j) évaluées dans `alert-evaluator.ts` sur bougies, clôture du jour = dernier cours live. Les conventions `closesWithLive`/`completedBars` vivent dans `lib/marketdata/bar-series.ts` (partagées évaluateur + scanner — ne jamais dupliquer).
 - `lib/setups/` — scanner de signaux options du playbook (5 stratégies mécaniques sur SPY/QQQ/NVDA/AAPL/MSFT/META) : `strategies.ts` (évaluateurs purs, paramètres FIGÉS — toute retouche invalide le paper tracking accumulé), `replay.ts` (mesure d'issue pure : modes d'entrée signal_close/next_open/level_cross, stop avant target, gap traversant tarifé à l'ouverture), `scanner.ts` (I/O : bougies fraîches jamais le bar-cache, anti-cumul en base, notifications avec retry), `market-hours.ts` (clôture US DST-aware). Cron `/api/cron/setups` (NAS toutes les 15 min ~19:00–21:30 UTC, la route garde ses 25 dernières minutes de séance), page `/setups`, table `setups` (signaux + issues en R). Earnings fail-closed via `lib/marketdata/earnings.ts` (date inconnue = signal single-name bloqué). Capital utilisateur (`users.capital`) via `/api/settings` + onglet Trading de /reglages.
+- `lib/radar/` (Codex, déc. 2026) — scanner de figures de bougies intraday sur 20 titres US : `patterns.ts` (pur : 10 figures, agrégation 5/15/60/390 min, score de confluence /100, simulation à 1 h), `sources.ts` (série 5 min en mémoire par symbole : 1mo au premier fetch puis 5d fusionnés, bougies terminées uniquement ; titres Finnhub), `worker.ts` (timer in-process toutes les 5 min en séance, **actif en prod seulement** sauf `RADAR_ENABLED=1` ; tables `radar_scans/radar_signals/radar_budget/radar_subscriptions` ; une notification par symbole+clôture via `dispatchToUser`), `analysis.ts` (résumé OpenAI optionnel, plafond atomique 500 appels/mois). Page `/radar`. Périmètre distinct de `lib/setups` : radar = figures intraday multi-titres, setups = playbook options journalier à paramètres figés — ne pas fusionner les deux moteurs de backtest.
+- `infra/ibkr/` — passerelle IB Gateway **facultative** sur le NAS (SPY/QQQ en barres 5 s pour le seul compte `IBKR_OWNER_EMAIL`, route `/api/market/ibkr`, bandeau dashboard) ; déployée par le workflow mais active seulement si `ibkr.env` existe sur le NAS. Voir `infra/ibkr/README.md`.
 - `lib/options/` (palier 2) — `black-scholes.ts` (greeks purs depuis l'IV) + `analysis.ts` (GEX par strike + gamma flip, put/call, IV ATM, murs d'OI, max pain ; convention dealer heuristique documentée ; `dataDate` = jour de bourse de la donnée via regularMarketTime, `asOf` = heure du fetch — ne pas confondre) + `snapshot.ts`/`iv-rank.ts` (photo nightly en table `options_snapshots`, IV rank en percentile après ≥ 60 séances, injecté dans les conseils d'option du scanner). Données via `marketdata/options-chain.ts` (Yahoo v7, handshake cookie+crumb, cache EOD, `null` si indispo, bid/ask conservés par jambe). Vue read-only `/options` (SPY/QQQ) + alertes options (IV_ABOVE/BELOW, PUT_CALL_ABOVE, GAMMA_FLIP_NEAR) évaluées sur l'analyse cachée + spot live (dormantes si chaîne indispo). ⚠️ EOD + heuristique, pas de signal garanti ; fetch Yahoo fragile (crumb + throttling IP).
 - `lib/engine/` — moteur in-process démarré par `instrumentation.ts` : souscriptions (positions ∪ alertes ∪ watchlists), hub SSE (ticks coalescés ~300 ms, **filtrés par utilisateur** via user-symbols), évaluateur d'alertes (positions clées par compte+instrument), re-priming REST quotidien du prevClose des symboles websocket. Côté client, `useLiveQuotes` partage UNE connexion EventSource par onglet.
 - `lib/db/queries.ts` + `lib/db/analytics.ts` — lectures des pages (server components).
@@ -43,17 +45,33 @@ yarn prisma:generate        # régénère le client + index.ts re-export
 
 ## Variables d'env (mêmes noms que palato-scoring / team-lol-stats)
 
-`DATABASE_URL`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `GOOGLE_CLIENT_ID/SECRET`, `ALLOWED_EMAILS` (allowlist fail-closed), `APP_ENCRYPTION_KEY` (AES-256-GCM, 32 octets base64), `CRON_SECRET`, `ADMIN_TOKEN`, `FINNHUB_API_KEY`, `TELEGRAM_BOT_TOKEN`, `POSTGRES_*` (compose prod). `trustHost` est dans le code (auth.ts), pas en env.
+`DATABASE_URL`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `GOOGLE_CLIENT_ID/SECRET`, `ALLOWED_EMAILS` (allowlist fail-closed), `APP_ENCRYPTION_KEY` (AES-256-GCM, 32 octets base64), `CRON_SECRET`, `ADMIN_TOKEN`, `FINNHUB_API_KEY`, `TELEGRAM_BOT_TOKEN`, `POSTGRES_*` (compose prod). Optionnels : `RADAR_OPENAI_KEY` (résumés IA du radar), `RADAR_ENABLED=1` (radar en dev) / `RADAR_DISABLED=1` (coupe partout), `IBKR_OWNER_EMAIL` (passerelle IBKR). `trustHost` est dans le code (auth.ts), pas en env.
 
 ## Vérification (E2E via routes admin + contrôles numériques des fonctions pures)
 
 `test/checks/check-*.ts` (~80 assertions à valeurs calculées à la main : indicateurs, parseur de bougies, rejeu des setups, stratégies, IV rank) — exécutables sans build : `node --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/checks/check-replay.ts`. À relancer après toute modif de `lib/indicators`, `lib/setups`, `bars.ts` ou `iv-rank.ts`.
+
+Radar (Codex) : `node --experimental-strip-types test/check-radar.mjs` et `node test/check-skill-radar.mjs` (hors-ligne, aussi en CI `skills-review.yml`) ; `node scripts/check-alert-desk-skills.mjs` dit quelles skills Codex relire après un changement.
 
 Skill dédiée : `/verify-app`. En bref : fixture `test/fixtures/activity-flex-sample.xml` importable via `POST /api/admin/import-xml` (idempotence attendue : 2ᵉ import = 0 insertion) ; quotes synthétiques via `POST /api/admin/inject-quote` (déclenche SSE + alertes) ; état moteur via `GET /api/admin/health` ; données de test appartenant à `test-user-1` (invisible pour les vrais users). `ADMIN_TOKEN` est dans `.env`.
 
 ## Déploiement
 
 Push sur `main` → GitHub Actions → GHCR → SSH NAS (`/volume1/docker/alert-desk`, `docker-compose.prod.yaml`). Crons NAS : `/api/cron/intraday` (15 min, heures marché US), `/api/cron/setups` (15 min, ~19:00–21:30 UTC — la route ne travaille que dans les 25 dernières minutes de la séance, DST gérée), `/api/cron/nightly` (~08h Paris, inclut la capture `options_snapshots`) et `scripts/backup.sh` (~03h, pg_dump compressé + rotation — annotations & ordres manuels non rejouables ; restore via `scripts/restore.sh`). Reverse proxy : ne pas bufferiser `/api/stream` (SSE).
+
+## Codex (OpenAI) et skills `.agents/skills/`
+
+`AGENTS.md` est un **lien symbolique vers ce fichier** : une seule source de vérité pour Claude Code et Codex. Les skills Codex (en français) vivent sous `.agents/skills/` et renvoient ici pour les invariants.
+
+| Compétence | Quand l'utiliser |
+|---|---|
+| `alert-desk-plateforme` | Architecture, écrans, import Flex, prix, incidents fonctionnels |
+| `alert-desk-radar` | Figures, durées de bougies, score, éligibilité (`references/figures.md`, rejeu hors-ligne `scripts/expliquer.mjs`) |
+| `alert-desk-options` | Chaînes, scénarios, échéances, risques |
+| `alert-desk-deploiement` | GitHub Actions, NAS, migrations, vérification de production |
+| `alert-desk-amelioration` | Évaluation des stratégies, maintenance des connaissances |
+
+Après une évolution fonctionnelle : lancer `node scripts/check-alert-desk-skills.mjs` et corriger les consignes devenues fausses dans le même lot. Séparer travaux locaux préexistants, fichiers de la tâche et changements réellement déployés ; aucun secret ni donnée de compte dans ces documents. Une revue automatique ne vaut pas autorisation de publier.
 
 ## Pistes v2 (cadrées dans le plan initial)
 

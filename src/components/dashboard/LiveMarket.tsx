@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
 
 type Quotes = Record<string, { price: number; ts: number }>;
 const clock = new Intl.DateTimeFormat("fr-FR", { timeStyle: "medium", timeZone: "America/New_York" });
@@ -38,6 +39,8 @@ export function LiveMarket() {
             {quote ? (
               <>
                 <span className="font-mono text-accent">{price.format(quote.price)}</span>
+                {/* Le serveur rejette toute barre de plus de 25 s : LIVE est honnête */}
+                <FreshnessBadge kind="live" />
                 <span className="text-xs text-ink-soft">{clock.format(quote.ts)} NY</span>
               </>
             ) : <span className="text-xs text-ink-soft">En attente de cotation</span>}

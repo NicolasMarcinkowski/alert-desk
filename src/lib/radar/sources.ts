@@ -1,29 +1,36 @@
-import { clean, type Article } from "./patterns";
+import type { Bar } from "@/lib/marketdata/bars";
+import { fetchIntradayBars } from "@/lib/marketdata/intraday-bars";
+import { clean, step, type Article } from "./patterns";
+
+const MONTH_MS = 30 * 86400000;
+
+// Série 5 min par symbole, gardée par globalThis (invariant 8). Premier fetch :
+// un mois ; ensuite 5 jours fusionnés — plus de mois complet retéléchargé
+// toutes les 5 min pour 20 titres. Seules les bougies TERMINÉES à l'instant
+// du fetch sont conservées : une bougie en cours stockée passerait ensuite
+// pour complète avec de fausses valeurs.
+type Series = { bars: Map<number, Bar>; fetchedAt: number };
+const globalRef = globalThis as unknown as {
+  __alertDeskRadarSeries?: Map<string, Series>;
+};
+function series() {
+  return (globalRef.__alertDeskRadarSeries ??= new Map());
+}
 
 export async function prices(symbol: string) {
-  const response = await fetch(
-    `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=5m&range=1mo&includePrePost=false`,
-    {
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-    },
-  );
-  if (!response.ok) throw Error("Source de cours indisponible");
-  const result = (await response.json()).chart.result[0];
-  const q = result.indicators.quote[0];
-  const bars = clean(
-    result.timestamp.map((t: number, i: number) => ({
-      t: t * 1000,
-      o: q.open[i],
-      h: q.high[i],
-      l: q.low[i],
-      c: q.close[i],
-      v: q.volume[i],
-    })),
-    Date.now(),
-  );
-  if (!bars.length) throw Error("Historique vide");
-  return bars;
+  const now = Date.now();
+  const cached = series().get(symbol);
+  const fresh = await fetchIntradayBars(symbol, "5m", cached ? "5d" : "1mo");
+  // Échec réseau/429 : on ne ré-évalue pas une série périmée comme si elle
+  // était fraîche (le relevé daterait à tort de maintenant) — le cache reste.
+  if (!fresh) throw Error("Source de cours indisponible");
+  const bars = cached?.bars ?? new Map<number, Bar>();
+  for (const b of fresh) if (b.t + step <= now) bars.set(b.t, b);
+  for (const t of bars.keys()) if (t < now - MONTH_MS) bars.delete(t);
+  series().set(symbol, { bars, fetchedAt: now });
+  const result = clean([...bars.values()], now);
+  if (!result.length) throw Error("Historique vide");
+  return result;
 }
 
 export async function headlines(symbol: string): Promise<Article[] | null> {

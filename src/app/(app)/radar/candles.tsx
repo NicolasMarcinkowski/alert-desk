@@ -35,8 +35,9 @@ export function Candles({ bars }: { bars: Candle[] }) {
         ))}
         {bars.map((b, i) => {
           const x = ((i + 0.5) * 570) / bars.length;
+          // Direction d'une bougie = statut, pas P&L → accent / ambre
           return (
-            <g key={b.t} className={b.c >= b.o ? "text-gain" : "text-loss"}>
+            <g key={b.t} className={b.c >= b.o ? "text-accent" : "text-warn"}>
               <title>
                 {time.format(b.end)} · Ouverture {b.o.toFixed(2)} · Haut{" "}
                 {b.h.toFixed(2)} · Bas {b.l.toFixed(2)} · Clôture{" "}

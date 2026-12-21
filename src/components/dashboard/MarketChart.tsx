@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
 
 type Series = { symbol: string; points: { day: string; price: number }[] };
 const money = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "USD" });
@@ -53,7 +54,9 @@ export function MarketChart({ market }: { market: Series[] }) {
     <section className="mb-4 overflow-hidden rounded-xl border border-edge bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge bg-linear-to-r from-accent/10 to-transparent px-5 py-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-accent">Marché US · Dernière séance</p>
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-accent">
+            Marché US · Dernière séance <FreshnessBadge kind="eod" />
+          </p>
           <h2 className="mt-1 text-lg font-semibold">{summary}</h2>
         </div>
         <div className="flex flex-wrap gap-1 rounded-lg border border-edge bg-bg p-1" role="group" aria-label="Période approximative des graphiques">

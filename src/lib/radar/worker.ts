@@ -111,8 +111,19 @@ export async function scan(symbol: string) {
 const state = globalThis as typeof globalThis & {
   radarTimer?: ReturnType<typeof setTimeout>;
 };
+/**
+ * Actif par défaut en production seulement : en dev il tirerait Yahoo pour
+ * 20 titres dès le démarrage et écrirait dans la base locale (bruit pour les
+ * vérifications E2E). `RADAR_ENABLED=1` l'active en dev, `RADAR_DISABLED=1`
+ * le coupe partout.
+ */
+export function radarEnabled(env = process.env) {
+  if (env.RADAR_DISABLED === "1") return false;
+  return env.NODE_ENV === "production" || env.RADAR_ENABLED === "1";
+}
+
 export function startRadar() {
-  if (state.radarTimer || process.env.RADAR_DISABLED === "1") return;
+  if (state.radarTimer || !radarEnabled()) return;
   async function cycle() {
     try {
       const now = Date.now();

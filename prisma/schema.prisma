@@ -839,10 +839,10 @@ model RadarBudget {
 }
 
 model RadarSubscription {
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  userId String @id
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId   String  @id @map("user_id")
   telegram Boolean
-  discord Boolean
+  discord  Boolean
   @@map("radar_subscriptions")
   @@schema("app")
 }

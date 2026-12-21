@@ -11,6 +11,7 @@ import {
   type Stats,
 } from "@/lib/radar/patterns";
 import { Card } from "@/components/ui/Card";
+import { FreshnessBadge, type Freshness } from "@/components/ui/FreshnessBadge";
 import { Refresh } from "./refresh";
 
 export const dynamic = "force-dynamic";
@@ -28,8 +29,13 @@ const stamp = new Intl.DateTimeFormat("fr-FR", {
   minute: "2-digit",
 });
 const percent = (n: number) => (n > 0 ? "+" : "") + n.toFixed(2) + " %";
+// Vert/rouge réservés aux résultats (P&L simulé) ; la direction d'une figure
+// est un statut → accent (hausse) / ambre (baisse), cf. invariant DA.
 const tone = (n: number) =>
   n > 0 ? "text-gain" : n < 0 ? "text-loss" : "text-ink-soft";
+const directionTone = (d: number) => (d > 0 ? "text-accent" : "text-warn");
+// Yahoo 5 min = potentiellement différé ; relevé de plus de 10 min = figé.
+const SCAN_FRESH_MS = 10 * 60000;
 
 async function subscribe(form: FormData) {
   "use server";
@@ -106,6 +112,14 @@ export default async function Radar({
   );
   const missing = symbols.filter((s) => !rows.some((r) => r.symbol === s));
   const usage = budget?.calls ?? 0;
+  const lastScan = scans.length
+    ? Math.max(...scans.map((s) => s.updated.getTime()))
+    : 0;
+  const freshness: Freshness | null = !lastScan
+    ? null
+    : now - lastScan < SCAN_FRESH_MS
+      ? "delayed"
+      : "stale";
 
   return (
     <div className="space-y-5">
@@ -113,9 +127,9 @@ export default async function Radar({
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Radar de marché</h1>
-          <p className="mt-1 text-sm text-ink-soft">
-            Actions et ETF américains · Horaires de Paris · Cours
-            potentiellement différés
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-soft">
+            <span>Actions et ETF américains · Horaires de Paris · Yahoo 5 min</span>
+            {freshness && <FreshnessBadge kind={freshness} />}
           </p>
         </div>
         <nav
@@ -193,7 +207,9 @@ export default async function Radar({
                 <div className="text-sm">
                   <span
                     className={
-                      b.patterns.length ? tone(b.direction) : "text-ink-soft"
+                      b.patterns.length
+                        ? directionTone(b.direction)
+                        : "text-ink-soft"
                     }
                   >
                     {b.patterns.length
