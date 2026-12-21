@@ -1,3 +1,9 @@
+import { getBars, barsStale } from "@/lib/marketdata/bar-cache";
+import {
+  registerSignal,
+  resolvePendingOutcomes,
+} from "@/lib/outcomes/repository";
+import { radarInput } from "./outcome-input";
 import { prisma } from "@/lib/db/client";
 import { dispatchToUser } from "@/lib/notify/dispatch";
 import {
@@ -15,11 +21,21 @@ import { headlines, prices } from "./sources";
 
 async function record(symbol: string, event: EventData) {
   const id = [symbol, event.end].join("-");
+  const detected = new Date();
   const inserted = await prisma.radarSignal.createMany({
-    data: [{ id, symbol, payload: { ...event, strategyVersion } }],
+    data: [{ id, symbol, detected, payload: { ...event, strategyVersion } }],
     skipDuplicates: true,
   });
   if (!inserted.count) return;
+  try {
+    const spy = barsStale("SPY", 86400000) ? null : getBars("SPY");
+    await registerSignal(
+      radarInput(id, symbol, event, detected.getTime()),
+      spy,
+    );
+  } catch {
+    console.warn("[radar] enregistrement labo impossible", id);
+  }
   const analysis = await explain(symbol, event);
   if (analysis)
     await prisma.radarSignal.update({ where: { id }, data: { analysis } });
@@ -61,7 +77,12 @@ export async function scan(symbol: string) {
   const lookup = new Map(bars.map((b) => [b.t, b]));
   const frames = [5, 15, 60, 390].map((m) => evaluate(bars, m, lookup));
   const updated = new Date();
-  const payload = { strategyVersion, frames, news: news ?? [], newsOk: news !== null };
+  const payload = {
+    strategyVersion,
+    frames,
+    news: news ?? [],
+    newsOk: news !== null,
+  };
   await prisma.radarScan.upsert({
     where: { symbol },
     create: { symbol, updated, payload },
@@ -77,7 +98,8 @@ export async function scan(symbol: string) {
   for (const row of unresolved) {
     const event = row.payload as EventData;
     // Unversioned signals predate v1 but used the same execution rule.
-    if (event.strategyVersion !== undefined && !currentStrategy(event)) continue;
+    if (event.strategyVersion !== undefined && !currentStrategy(event))
+      continue;
     // Live observations can only enter after the actual detection time.
     const result = outcome(
       lookup,
@@ -135,7 +157,9 @@ export function startRadar() {
       const during =
         ![0, 6].includes(new Date(now).getUTCDay()) && m >= 575 && m <= 985;
       const recent = await prisma.radarScan.findMany({
-        where: { payload: { path: ["strategyVersion"], equals: strategyVersion } },
+        where: {
+          payload: { path: ["strategyVersion"], equals: strategyVersion },
+        },
         select: { symbol: true, updated: true },
       });
       const due = symbols.filter((s) => {
@@ -153,6 +177,15 @@ export function startRadar() {
         );
         await new Promise((resolve) => setTimeout(resolve, 1500));
       }
+      const summary = await resolvePendingOutcomes(Date.now(), {
+        source: "RADAR",
+        horizons: ["15m", "1h"],
+      });
+      if (summary.errors.length)
+        console.warn(
+          "[radar] erreurs de résolution labo",
+          summary.errors.length,
+        );
     } catch {
       console.warn("[radar] cycle interrompu");
     } finally {

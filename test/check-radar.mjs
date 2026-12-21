@@ -80,3 +80,12 @@ gap[5] = { ...gap[5], c: 103, h: 104 };
 assert.ok(
   !evaluate(gap, 5, byTime(gap)).last.patterns.includes("Cassure ouverture"),
 );
+
+import { radarInput } from "../src/lib/radar/outcome-input.ts";
+const event = { end:t, score:90, patterns:["Cassure","VWAP"], volume:2, pressure:-0.8, minutes:15, direction:-1 };
+assert.deepEqual(radarInput("abc","SPY",event,t+12000),{
+ source:"RADAR",signalId:"abc",symbol:"SPY",strategyKey:"Cassure",strategyVersion:1,
+ direction:-1,detectedAt:t+12000,entry:{kind:"next_open"},costBps:10,
+ context:{score:90,figures:event.patterns,volume:2,pressure:-0.8,minutes:15}
+});
+assert.equal(radarInput("abc","SPY",{...event,patterns:[]},t).strategyKey,"confluence");

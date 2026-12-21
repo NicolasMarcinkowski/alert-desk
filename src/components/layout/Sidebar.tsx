@@ -124,6 +124,14 @@ const ANALYSE: NavItem[] = [
       </svg>
     ),
   },
+  {
+    ...NAV_ANALYSE[5],
+    icon: (
+      <svg {...iconProps}>
+        <path d="M9 3h6M10 3v7L4 20h16l-6-10V3M8 14h8" />
+      </svg>
+    ),
+  },
 ];
 
 function NavLink({

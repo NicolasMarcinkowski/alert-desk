@@ -6,12 +6,15 @@ export const NAV_SURVEILLANCE = [
   { href: "/alertes", label: "Alertes" },
 ] as const;
 
+const LAB_LINK = { href: "/labo", label: "Laboratoire" } as const;
+
 export const NAV_ANALYSE = [
   { href: "/journal", label: "Journal" },
   { href: "/watchlist", label: "Watchlist" },
   { href: "/analytics", label: "Analytics" },
   { href: "/options", label: "Options" },
   { href: "/setups", label: "Setups" },
+  LAB_LINK,
 ] as const;
 
 export const RADAR_LINK = { href: "/radar", label: "Radar" } as const;
@@ -22,6 +25,7 @@ export const NAV_MOBILE_MORE = [
   { href: "/analytics", label: "Analytics" },
   { href: "/options", label: "Options" },
   { href: "/setups", label: "Setups" },
+  LAB_LINK,
   { href: "/reglages", label: "Réglages" },
 ] as const;
 
