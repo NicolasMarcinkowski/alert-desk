@@ -137,7 +137,7 @@ export default async function Lab({
             </select>
           </label>
         ))}
-        <button className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-black">
+        <button className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-bg">
           Appliquer
         </button>
       </form>

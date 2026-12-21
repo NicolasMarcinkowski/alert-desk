@@ -1,7 +1,7 @@
-import { getBars, barsStale } from "@/lib/marketdata/bar-cache";
 import {
   registerSignal,
   resolvePendingOutcomes,
+  spyDailyBars,
 } from "@/lib/outcomes/repository";
 import { radarInput } from "./outcome-input";
 import { prisma } from "@/lib/db/client";
@@ -28,7 +28,9 @@ async function record(symbol: string, event: EventData) {
   });
   if (!inserted.count) return;
   try {
-    const spy = barsStale("SPY", 86400000) ? null : getBars("SPY");
+    // Régime figé à la détection : SPY journalier via le bar-cache partagé
+    // (sinon UNKNOWN presque toujours — le radar ne lit pas ce cache).
+    const spy = await spyDailyBars().catch(() => null);
     await registerSignal(
       radarInput(id, symbol, event, detected.getTime()),
       spy,

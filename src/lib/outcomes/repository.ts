@@ -9,6 +9,7 @@
 
 import { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/db/client";
+import { barsStale, getBars, setBars } from "@/lib/marketdata/bar-cache";
 import { fetchDailyBars, type Bar } from "@/lib/marketdata/bars";
 import { loadIntradayBars } from "@/lib/marketdata/intraday-store";
 import { classifyRegime } from "@/lib/marketdata/regime";
@@ -21,6 +22,20 @@ import {
 } from "./types";
 
 const DAY_MS = 86_400_000;
+const DAILY_HORIZONS = new Set<string>(["1d", "5d", "20d"]);
+const SPY_CACHE_MAX_AGE_MS = 6 * 60 * 60_000;
+
+/**
+ * Bougies journalières SPY pour le régime, via le bar-cache (un fetch Yahoo
+ * au plus toutes les 6 h, partagé avec les alertes). `null` si indisponible →
+ * le régime sera UNKNOWN, jamais deviné.
+ */
+export async function spyDailyBars(): Promise<Bar[] | null> {
+  if (!barsStale("SPY", SPY_CACHE_MAX_AGE_MS)) return getBars("SPY");
+  const bars = await fetchDailyBars("SPY", "2y");
+  if (bars) setBars("SPY", bars);
+  return bars ?? getBars("SPY");
+}
 
 /**
  * Déclare un signal : crée les lignes PENDING manquantes (une par horizon).
@@ -117,13 +132,16 @@ export async function resolvePendingOutcomes(
 
   for (const [symbol, rows] of bySymbol) {
     const oldest = Math.min(...rows.map((r) => r.detectedAt.getTime()));
+    // Les bougies journalières (un appel Yahoo) ne servent qu'aux horizons en
+    // séances : le cycle radar toutes les 5 min (15m/1h) ne doit pas les tirer.
+    const needsDaily = rows.some((r) => DAILY_HORIZONS.has(r.horizon));
     let intraday: Bar[];
-    let daily: Bar[] | null;
+    let daily: Bar[] | null = [];
     try {
       [intraday, daily] = await Promise.all([
         loadIntradayBars(symbol, "5m", oldest - DAY_MS, now),
         // 2 ans : couvre 20 séances après n'importe quel signal en attente.
-        fetchDailyBars(symbol, "2y"),
+        needsDaily ? fetchDailyBars(symbol, "2y") : Promise.resolve([] as Bar[]),
       ]);
     } catch (e) {
       summary.errors.push(`${symbol}: chargement des bougies impossible (${e instanceof Error ? e.message : e})`);
