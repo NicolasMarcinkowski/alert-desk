@@ -5,6 +5,8 @@ description: Expliquer Alert Desk en français, retrouver la provenance des chif
 
 # Expliquer Alert Desk
 
+Consulter [le guide commun](../../../CLAUDE.md) pour les invariants et le périmètre des moteurs.
+
 Partir du besoin concret et de l’écran. Lire les fichiers depuis la racine du dépôt. Pour une question sur la production, comparer le code de travail, le SHA publié et le dernier déploiement vérifié. Consulter `git status -sb` et `git log -8 --oneline`. Les fichiers non suivis et les services optionnels exigent une vérification distincte.
 
 ## Parcours et sources

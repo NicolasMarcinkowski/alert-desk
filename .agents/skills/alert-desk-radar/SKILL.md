@@ -5,13 +5,15 @@ description: Reproduire et interpréter un signal Radar d’Alert Desk, ses figu
 
 # Reproduire une analyse Radar
 
+Consulter [le guide commun](../../../CLAUDE.md) pour les invariants et le périmètre des moteurs.
+
 Demander le titre et l’instant seulement s’ils manquent et ne se déduisent pas du contexte. Partir de la dernière bougie fermée et afficher séance, fuseau, source et fraîcheur. Pour une analyse historique, figer le jeu de données et couper les cours et les nouvelles à l’instant choisi. Relever les décalages entre clôture officielle, dernière bougie et après-Bourse.
 
 ## Reproduction
 
 - Relire `src/lib/radar/{patterns,sources,worker,analysis}.ts` et `src/app/(app)/radar/page.tsx`. Le catalogue [Figures et horizons](references/figures.md) précise les conditions et limites. Le moteur fait foi en cas d’écart.
 - Depuis la racine, lancer `node --experimental-strip-types .agents/skills/alert-desk-radar/scripts/expliquer.mjs bougies.json 15 2026-12-18T21:00:00Z` sur des données locales autorisées. Le fichier contient un tableau JSON de bougies de cinq minutes, avec t en millisecondes UTC et o, h, l, c, v numériques. L’instant de coupure doit porter un fuseau explicite. L’outil appelle le vrai moteur, sans réseau ni notification. Contrôler que la dernière clôture correspond à la question.
-- Pour chaque durée, lire le résultat indépendamment. Les cours viennent du graphique Yahoo sur un mois, potentiellement différé. Référence de volume au même créneau sur au plus dix séances antérieures, minimum cinq. Zéro en absence d’historique signifie ici « indisponible ».
+- Pour chaque durée, lire le résultat indépendamment. Le transport partagé yahoo-chart.ts fournit les bougies Yahoo potentiellement différées. Le radar charge un mois puis fusionne les cinq derniers jours en mémoire. Comparer la version du rejeu à celle du signal avant toute interprétation. Référence de volume au même créneau sur au plus dix séances antérieures, minimum cinq. Zéro en absence d’historique signifie ici « indisponible ».
 - Vérifier les tendances de fond avec SPY ou QQQ au même instant si pertinent. Une comparaison manuelle et les niveaux suggérés restent en dehors du score automatique. Expliquer le scénario contraire et ce qui l’invaliderait. Indiquer comment chaque niveau est obtenu.
 
 ## Passage du signal à la notification

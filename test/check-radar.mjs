@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {
+  currentStrategy,
+  strategyVersion,
   clean,
   aggregate,
   evaluate,
@@ -7,6 +9,11 @@ import {
   step,
   minute,
 } from "../src/lib/radar/patterns.ts";
+
+assert.equal(currentStrategy({ strategyVersion }), true);
+assert.equal(currentStrategy({}), false);
+assert.equal(currentStrategy({ strategyVersion: "other" }), false);
+assert.equal(currentStrategy(null), false);
 
 const t = Date.parse("2026-03-02T14:30:00Z");
 assert.equal(minute(t), 570);

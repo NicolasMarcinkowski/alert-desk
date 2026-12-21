@@ -5,6 +5,8 @@ description: Préparer, vérifier ou dépanner les livraisons Alert Desk entre G
 
 # Livrer et vérifier Alert Desk
 
+Consulter [le guide commun](../../../CLAUDE.md) pour les invariants et le périmètre des moteurs.
+
 Lire `.github/workflows/deploy.yml`, `Dockerfile`, `docker-compose.prod.yaml` et, pour la passerelle, `infra/ibkr/README.md`. Déterminer si la demande porte sur un diagnostic, un changement local ou une publication. Le push sur main publie le code et engage la production. Une demande de documentation ou d’inspection reste en lecture seule sur le NAS.
 
 ## Avant livraison

@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db/client";
 import { dispatchToUser } from "@/lib/notify/dispatch";
 import {
+  currentStrategy,
+  strategyVersion,
   evaluate,
   minute,
   outcome,
@@ -14,7 +16,7 @@ import { headlines, prices } from "./sources";
 async function record(symbol: string, event: EventData) {
   const id = [symbol, event.end].join("-");
   const inserted = await prisma.radarSignal.createMany({
-    data: [{ id, symbol, payload: event }],
+    data: [{ id, symbol, payload: { ...event, strategyVersion } }],
     skipDuplicates: true,
   });
   if (!inserted.count) return;
@@ -59,7 +61,7 @@ export async function scan(symbol: string) {
   const lookup = new Map(bars.map((b) => [b.t, b]));
   const frames = [5, 15, 60, 390].map((m) => evaluate(bars, m, lookup));
   const updated = new Date();
-  const payload = { frames, news: news ?? [], newsOk: news !== null };
+  const payload = { strategyVersion, frames, news: news ?? [], newsOk: news !== null };
   await prisma.radarScan.upsert({
     where: { symbol },
     create: { symbol, updated, payload },
@@ -74,6 +76,8 @@ export async function scan(symbol: string) {
   });
   for (const row of unresolved) {
     const event = row.payload as EventData;
+    // Unversioned signals predate v1 but used the same execution rule.
+    if (event.strategyVersion !== undefined && !currentStrategy(event)) continue;
     // Live observations can only enter after the actual detection time.
     const result = outcome(
       lookup,
@@ -131,6 +135,7 @@ export function startRadar() {
       const during =
         ![0, 6].includes(new Date(now).getUTCDay()) && m >= 575 && m <= 985;
       const recent = await prisma.radarScan.findMany({
+        where: { payload: { path: ["strategyVersion"], equals: strategyVersion } },
         select: { symbol: true, updated: true },
       });
       const due = symbols.filter((s) => {

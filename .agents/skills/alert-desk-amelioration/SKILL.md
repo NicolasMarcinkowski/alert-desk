@@ -5,6 +5,8 @@ description: Maintenir les connaissances d’Alert Desk après un développement
 
 # Améliorer Alert Desk à partir des écarts constatés
 
+Consulter [le guide commun](../../../CLAUDE.md) pour les invariants et le périmètre des moteurs.
+
 ## À chaque développement
 
 1. Depuis la racine, lancer `node scripts/check-alert-desk-skills.mjs` pour les changements locaux ou ajouter `--base <sha>` pour comparer une révision à HEAD. Distinguer modifications du jour et travaux préexistants. Le rapport indique les documents potentiellement touchés.
@@ -25,4 +27,4 @@ Le comparatif actuel utilise une entrée à l’ouverture suivante et douze boug
 
 Séparer chronologiquement apprentissage, validation glissante et période finale intacte. Espacer les découpages d’au moins l’horizon mesuré. Regrouper les observations corrélées par séance, tenir compte des tests multiples, des titres retirés et du biais de sélection. Mesurer effectifs, moyenne et médiane nettes, dispersion, intervalle d’incertitude, pire perte, baisse maximale sur une trajectoire de capital définie, nombre de signaux et faux positifs. Comparer plusieurs hypothèses de frais et de décalage. Si l’échantillon ne permet pas de trancher, l’indiquer.
 
-Avant toute modification des seuils, conserver l’ancienne règle, définir un identifiant de version pour les observations futures et prévoir une période parallèle de simulation. Le schéma initial du radar ne stocke pas de version de stratégie. Ne pas fusionner plusieurs régimes sans traçabilité. Les résultats déclenchent une revue humaine. Aucune réécriture automatique des seuils ni passage d’ordre.
+Avant toute modification des seuils, conserver l’ancienne règle, définir un identifiant de version pour les observations futures et prévoir une période parallèle de simulation. Le radar enregistre strategyVersion dans les instantanés et les signaux. Isoler les observations antérieures sans version. Ne pas fusionner plusieurs régimes sans traçabilité. Les résultats déclenchent une revue humaine. Aucune réécriture automatique des seuils ni passage d’ordre.

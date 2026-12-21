@@ -27,7 +27,7 @@ const topics = {
   deploiement:
     /^(\.github\/workflows\/|infra\/|prisma\/|Dockerfile|docker-compose|\.dockerignore|\.env\.example|package\.json|yarn\.lock|scripts\/(backup|restore))/,
   amelioration:
-    /^(test\/|AGENTS\.md|scripts\/check-alert-desk-skills|\.agents\/skills\/|src\/lib\/(radar|setups|options|indicators)\/)/,
+    /^(test\/|(?:AGENTS|CLAUDE)\.md|scripts\/check-alert-desk-skills|\.agents\/skills\/|src\/lib\/(radar|setups|options|indicators)\/)/,
 };
 let issues = 0;
 for (const [topic, match] of Object.entries(topics)) {

@@ -89,8 +89,15 @@ export type Article = {
   time: number;
   source: string;
 };
-export type Snapshot = { frames: Frame[]; news: Article[]; newsOk: boolean };
-export type EventData = Signal & { minutes: number; news: Article[] };
+// Bump when selection, scoring or simulated execution changes.
+export const strategyVersion = "v1";
+export function currentStrategy(payload: unknown) {
+  return typeof payload === "object" && payload !== null &&
+    "strategyVersion" in payload && payload.strategyVersion === strategyVersion;
+}
+
+export type Snapshot = { strategyVersion?: string; frames: Frame[]; news: Article[]; newsOk: boolean };
+export type EventData = Signal & { strategyVersion?: string; minutes: number; news: Article[] };
 
 // One hour from the next available open, same session only. 10 bps round trip.
 export function outcome(bars: Map<number, Bar>, at: number, direction: number) {

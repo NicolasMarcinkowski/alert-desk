@@ -5,6 +5,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { maxCalls, monthKey } from "@/lib/radar/analysis";
 import {
+  currentStrategy,
+  strategyVersion,
   symbols,
   type Snapshot,
   type EventData,
@@ -61,7 +63,7 @@ export default async function Radar({
   const params = await searchParams;
   const minutes = frames.find(([n]) => String(n) === params.m)?.[0] ?? 15;
   const userId = (await auth())!.user.id;
-  const [scans, events, prefs, budget, channels] = await Promise.all([
+  const [storedScans, events, prefs, budget, channels] = await Promise.all([
     prisma.radarScan.findMany({ where: { symbol: { in: [...symbols] } } }),
     prisma.radarSignal.findMany({ orderBy: { detected: "desc" }, take: 40 }),
     prisma.radarSubscription.findUnique({ where: { userId } }),
@@ -72,6 +74,7 @@ export default async function Radar({
     }),
   ]);
   const now = new Date().getTime();
+  const scans = storedScans.filter((scan) => currentStrategy(scan.payload));
   const rows = scans
     .flatMap((scan) => {
       const data = scan.payload as Snapshot;
@@ -128,7 +131,7 @@ export default async function Radar({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Radar de marché</h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-soft">
-            <span>Actions et ETF américains · Horaires de Paris · Yahoo 5 min</span>
+            <span>Actions et ETF américains · Horaires de Paris · Yahoo 5 min · Radar {strategyVersion}</span>
             {freshness && <FreshnessBadge kind={freshness} />}
           </p>
         </div>
@@ -377,7 +380,7 @@ export default async function Radar({
               <p>
                 <strong>{row.symbol}</strong> · {stamp.format(row.detected)} ·{" "}
                 {b.minutes} min · {b.direction > 0 ? "↑" : "↓"}{" "}
-                {b.patterns.join(" + ")} · {b.score}/100
+                {b.patterns.join(" + ")} · {b.score}/100 · {b.strategyVersion ?? "Non versionné"}
               </p>
               <p className="text-xs text-ink-soft">
                 Simulation à 1 h depuis la première bougie après détection ·{" "}

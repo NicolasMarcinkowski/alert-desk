@@ -5,6 +5,8 @@ description: Analyser les scénarios options d’Alert Desk, contrôler une cha�
 
 # Analyser une idée sur options
 
+Consulter [le guide commun](../../../CLAUDE.md) pour les invariants et le périmètre des moteurs.
+
 Partir du scénario et de son horizon. Distinguer une analyse de prix de l’action, une projection de prime avant échéance et un résultat à l’expiration. Consulter `src/lib/marketdata/options-chain.ts`, `src/lib/options/analysis.ts`, `src/lib/options/black-scholes.ts` et la page Options. Vérifier séparément les modules IV Rank et snapshots si présents localement.
 
 1. Dater le spot et les deux côtés de chaque option. Citer la chaîne et son horodatage, la devise, l’expiration, le multiplicateur effectif, les strikes, le style, les bid/ask, volume, intérêt ouvert et volatilité implicite disponibles. Vérifier les résultats d’entreprise et événements de marché avant toute projection actuelle. Si une cotation manque, utiliser un scénario explicitement hypothétique.
