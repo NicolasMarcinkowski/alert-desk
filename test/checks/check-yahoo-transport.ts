@@ -24,17 +24,18 @@ check("UA prod ≠ dev", yahooUserAgent({ NODE_ENV: "production" }) !== yahooUse
 check("UA surchargée", yahooUserAgent({ NODE_ENV: "production", YAHOO_USER_AGENT: "  x/1 " }), "x/1");
 check("surcharge vide ignorée", yahooUserAgent({ NODE_ENV: "production", YAHOO_USER_AGENT: "  " }), "Mozilla/5.0 (compatible; alert-desk/1.0)");
 
-// --- Priorités : budget de 2 par fenêtre de 300 ms. On dépose 4 demandes
+// --- Priorités : budget de 2 par fenêtre de 1 s (marges larges : ce contrôle
+// tourne en CI et conditionne le déploiement). On dépose 4 demandes
 // « bulk » puis 1 « daily » puis 1 « quote ». Les 2 premiers créneaux partent
 // tout de suite (bulk 1 et 2, rien d'autre n'attendait). À la fenêtre suivante,
 // la cotation passe AVANT le journalier, lui-même avant les bulk restants.
-const gate = createPriorityGate(2, 300, 10);
+const gate = createPriorityGate(2, 1000, 10);
 const order: string[] = [];
 const jobs: Promise<void>[] = [];
 for (let i = 1; i <= 4; i++) {
   jobs.push(gate.acquire("bulk").then(() => void order.push(`bulk${i}`)));
 }
-await new Promise((r) => setTimeout(r, 60));
+await new Promise((r) => setTimeout(r, 150));
 check("2 créneaux servis immédiatement", order, ["bulk1", "bulk2"]);
 check("2 demandes en attente", gate.pending(), 2);
 jobs.push(gate.acquire("daily").then(() => void order.push("daily")));
