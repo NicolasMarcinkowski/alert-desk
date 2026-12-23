@@ -14,7 +14,7 @@ Partir du besoin concret et de l’écran. Lire les fichiers depuis la racine du
 | Besoin | Écran et fichiers à examiner | Point à vérifier |
 |---|---|---|
 | Accès | `/login`, `src/lib/auth.ts`, `src/proxy.ts` | Google, session, liste ALLOWED_EMAILS, même nom de domaine HTTPS et callback Google. Un cookie présent ne prouve pas une session valide. |
-| Accueil | `src/app/(app)/page.tsx`, `src/components/dashboard/` | NAV importée, P&L estimé, SPY/QQQ journaliers Yahoo. 1 semaine, 1 mois, 3 mois représentent 5, 21, 63 séances. Vérifier la date disponible. |
+| Accueil | `src/app/(app)/page.tsx`, `src/components/dashboard/` | Recommandations de getRecommendations(), quatre cartes maximum, puis portefeuille, échéances et alertes. Vérifier le sens et distinguer un signal du suivi actif. |
 | Portefeuille | `/positions`, `/journal`, `/analytics`, `src/lib/db/queries.ts`, `src/lib/sync/` | Distinguer exécution, position, aller-retour reconstitué, frais, devise et instant du relevé. La saisie manuelle et les annotations doivent être sauvegardées. |
 | Surveillance | `/watchlist`, `/alertes`, `src/lib/engine/`, `src/app/api/stream/route.ts` | Suivre abonnement, cache, évaluation, réarmement, diffusion SSE filtrée par utilisateur puis livraison. Le proxy doit laisser passer le flux sans mise en tampon. |
 | Analyse | `/options`, `/radar`, `src/lib/options/`, `src/lib/radar/` | Distinguer la chaîne d’options, le scanner de bougies et les notifications optatives du radar. |
@@ -39,3 +39,5 @@ Distinguer erreur HTTP locale, refus du fournisseur et erreur métier XML. Lire 
 ## Historique vérifiable
 
 Voir [les livraisons repères](references/livraisons.md) pour raconter ce qui a changé. Donner un résultat observable et la prochaine vérification utile. Éviter les annonces de mise en service fondées uniquement sur le dépôt.
+
+La page /classement lit getRuleStudies(). Les études validées apparaissent en tête. L’accueil présente les niveaux figés au signal et sa preuve historique. La navigation Plus donne accès aux outils secondaires, dont le Radar intrajournalier et le Laboratoire.

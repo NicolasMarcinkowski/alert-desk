@@ -10,6 +10,7 @@ Le guide technique reste [CLAUDE.md](CLAUDE.md). Livraison locale et déploiemen
 | 2 · rejeu v2 et comparaisons | Codex | radar, api/admin/radar-backfill, labo, outcomes/statistics.ts | Relu, fusionné localement, rejoué sur données réelles |
 | 2 · santé, CI, isolation et restauration | Claude | ops, api/admin/health, réglages, workflows, scripts | Livré localement |
 | 2 · transport Yahoo et chaîne d’options | Claude | marketdata/yahoo-chart.ts, yahoo.ts, options-chain.ts | Livré localement (correctif de production : à pousser) |
+| 3 · chandeliers et recommandations | Codex | rules/candles.ts, check-candles.mjs, classement, accueil, layout | En revue |
 
 Décision de Nicolas attendue pour le paper trading, le coach, le briefing IA, la refonte UX, la PWA, les widgets, la heatmap, l’assistant conversationnel et la passerelle IBKR. Flux options et calendrier macro à réévaluer selon les données disponibles.
 
