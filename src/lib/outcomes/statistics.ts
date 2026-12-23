@@ -1,5 +1,13 @@
+import { nyDay, nyMinute } from "../marketdata/ny-time.ts";
 import type { OutcomeStatusKey } from "./types";
 type Observation = {
+  origin: string;
+  detectedAt: Date;
+  direction: number;
+  grossReturnPct: number | null;
+  benchmarkReturnPct: number | null;
+  mfePct: number | null;
+  maePct: number | null;
   source: string;
   strategyKey: string;
   strategyVersion: number;
@@ -33,9 +41,12 @@ export function summarize(values: readonly number[]) {
 
 export function groupOutcomes(
   rows: readonly Observation[],
-  split: "symbol" | "regime" | "none" = "none",
+  split: "hour" | "symbol" | "regime" | "none" = "none",
 ) {
-  const buckets = new Map<string, { row: Observation; values: number[] }>();
+  const buckets = new Map<
+    string,
+    { row: Observation; values: number[]; members: Observation[]; hour: number }
+  >();
   for (const row of rows) {
     if (
       row.status !== "RESOLVED" ||
@@ -43,21 +54,35 @@ export function groupOutcomes(
       !Number.isFinite(row.netReturnPct)
     )
       continue;
+    const hour = Math.floor(nyMinute(row.detectedAt.getTime()) / 60);
     const key = JSON.stringify([
+      row.origin,
       row.source,
       row.strategyKey,
       row.strategyVersion,
       row.executionVersion,
       row.horizon,
-      split === "none" ? null : row[split],
+      split === "none" ? null : split === "hour" ? hour : row[split],
     ]);
-    const bucket = buckets.get(key) ?? { row, values: [] };
+    const bucket = buckets.get(key) ?? { row, values: [], members: [], hour };
+    bucket.members.push(row);
     bucket.values.push(row.netReturnPct);
     buckets.set(key, bucket);
   }
-  return Array.from(buckets, ([key, { row, values }]) => ({
+  return Array.from(buckets, ([key, { row, values, members, hour }]) => ({
     key,
     row,
+    hour,
+    sessions: new Set(members.map((r) => nyDay(r.detectedAt.getTime()))).size,
+    excess: summarize(
+      members.flatMap((r) =>
+        r.grossReturnPct == null || r.benchmarkReturnPct == null
+          ? []
+          : [r.grossReturnPct - r.direction * r.benchmarkReturnPct],
+      ),
+    ),
+    mfe: summarize(members.flatMap((r) => r.mfePct ?? [])),
+    mae: summarize(members.flatMap((r) => r.maePct ?? [])),
     ...summarize(values)!,
   })).sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));
 }

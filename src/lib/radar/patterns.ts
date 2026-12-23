@@ -1,3 +1,5 @@
+import { nyMinute as minute } from "../marketdata/ny-time.ts";
+import { eligible } from "./selection.ts";
 import type { Bar } from "@/lib/marketdata/bars";
 
 export const symbols =
@@ -6,17 +8,7 @@ export const symbols =
   );
 export const step = 300_000;
 const day = 86400000;
-const ny = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/New_York",
-  hourCycle: "h23",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-export function minute(t: number) {
-  const [h, m] = ny.format(t).split(":").map(Number);
-  return h * 60 + m;
-}
+export { minute };
 
 export function clean(bars: Bar[], now: number) {
   const unique = new Map<number, Bar>();
@@ -90,7 +82,7 @@ export type Article = {
   source: string;
 };
 // Bump when selection, scoring or simulated execution changes.
-export const strategyVersion = "v1";
+export const strategyVersion = "v2";
 export function currentStrategy(payload: unknown) {
   return typeof payload === "object" && payload !== null &&
     "strategyVersion" in payload && payload.strategyVersion === strategyVersion;
@@ -112,7 +104,8 @@ export function evaluate(
   bars: Bar[],
   minutes: number,
   lookup: Map<number, Bar>,
-): Frame {
+): Frame & { signals: Signal[] } {
+  const signals: Signal[] = [];
   const candles = aggregate(bars, minutes);
   const history = new Map<number, number[]>();
   const stats: Stats = {};
@@ -262,7 +255,8 @@ export function evaluate(
       vwap,
       score,
     };
-    if (score < 80 || minutes === 390 || minute(b.end) >= 900) continue;
+    signals.push(last);
+    if (!eligible(last, minutes)) continue;
     const result = outcome(lookup, b.end, direction);
     if (result === null) continue;
     for (const name of patterns) {
@@ -273,5 +267,5 @@ export function evaluate(
       if (result > 0) row.wins++;
     }
   }
-  return { minutes, last, candles: candles.slice(-24), stats };
+  return { signals, minutes, last, candles: candles.slice(-24), stats };
 }

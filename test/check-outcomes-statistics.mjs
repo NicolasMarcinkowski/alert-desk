@@ -9,6 +9,7 @@ assert.ok(Math.abs(sample.low - 0.15004) < 0.00001);
 assert.ok(Math.abs(sample.high - 0.84996) < 0.00001);
 assert.equal(summarize([8, 1, 2]).median, 2);
 const row = {
+  detectedAt: new Date(0),
   source: "RADAR",
   strategyKey: "a",
   strategyVersion: 1,
@@ -45,3 +46,32 @@ assert.deepEqual(
   [30, 1],
 );
 console.log("Statistiques du laboratoire OK");
+const a = {
+  ...row,
+  origin: "LIVE",
+  detectedAt: new Date("2026-03-06T15:00Z"),
+  grossReturnPct: 2,
+  direction: -1,
+  benchmarkReturnPct: 1,
+  mfePct: 4,
+  maePct: 0,
+};
+const b = {
+  ...a,
+  detectedAt: new Date("2026-03-09T14:00Z"),
+  benchmarkReturnPct: null,
+  mfePct: null,
+};
+const [g] = groupOutcomes([a, b], "hour");
+assert.deepEqual(
+  [g.n, g.sessions, g.hour, g.excess.mean, g.excess.n, g.mfe.mean, g.mae.mean],
+  [2, 2, 10, 3, 1, 4, 0],
+);
+assert.equal(groupOutcomes([a, { ...a, origin: "BACKFILL" }]).length, 2);
+assert.equal(
+  groupOutcomes(
+    [a, { ...a, detectedAt: new Date("2026-03-06T16:00Z") }],
+    "hour",
+  ).length,
+  2,
+);

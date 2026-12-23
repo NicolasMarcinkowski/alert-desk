@@ -1,3 +1,7 @@
+import type { Bar } from "../marketdata/bars";
+import { radarContext } from "./context";
+import { selectSignals, detectionDelayMs } from "./selection";
+import { loadIntradayBars } from "@/lib/marketdata/intraday-store";
 import {
   registerSignal,
   resolvePendingOutcomes,
@@ -19,8 +23,18 @@ import {
 import { explain } from "./analysis";
 import { headlines, prices } from "./sources";
 
-async function record(symbol: string, event: EventData) {
+async function record(
+  symbol: string,
+  event: EventData,
+  labels: (spy: Map<number, Bar>) => Record<string, unknown>,
+) {
   const id = [symbol, event.end].join("-");
+  const reference = await loadIntradayBars(
+    "SPY",
+    "5m",
+    event.end - 6 * step,
+    event.end - step,
+  ).catch(() => []);
   const detected = new Date();
   const inserted = await prisma.radarSignal.createMany({
     data: [{ id, symbol, detected, payload: { ...event, strategyVersion } }],
@@ -32,7 +46,13 @@ async function record(symbol: string, event: EventData) {
     // (sinon UNKNOWN presque toujours — le radar ne lit pas ce cache).
     const spy = await spyDailyBars().catch(() => null);
     await registerSignal(
-      radarInput(id, symbol, event, detected.getTime()),
+      radarInput(
+        id,
+        symbol,
+        event,
+        detected.getTime(),
+        labels(new Map(reference.map((b) => [b.t, b]))),
+      ),
       spy,
     );
   } catch {
@@ -81,7 +101,12 @@ export async function scan(symbol: string) {
   const updated = new Date();
   const payload = {
     strategyVersion,
-    frames,
+    frames: frames.map(({ minutes, last, stats, candles }) => ({
+      minutes,
+      last,
+      stats,
+      candles,
+    })),
     news: news ?? [],
     newsOk: news !== null,
   };
@@ -100,7 +125,11 @@ export async function scan(symbol: string) {
   for (const row of unresolved) {
     const event = row.payload as EventData;
     // Unversioned signals predate v1 but used the same execution rule.
-    if (event.strategyVersion !== undefined && !currentStrategy(event))
+    if (
+      event.strategyVersion !== undefined &&
+      event.strategyVersion !== "v1" &&
+      !currentStrategy(event)
+    )
       continue;
     // Live observations can only enter after the actual detection time.
     const result = outcome(
@@ -114,26 +143,24 @@ export async function scan(symbol: string) {
         data: { result },
       });
   }
-  // At most one notification per symbol and candle close, preferring higher scores.
-  const best = frames
-    .filter(
-      (f) =>
-        f.minutes < 390 &&
-        f.last &&
-        f.last.score >= 80 &&
-        Date.now() - f.last.end < step &&
-        minute(f.last.end) < 900,
-    )
-    .sort((a, b) => b.last!.score - a.last!.score || b.minutes - a.minutes)[0];
-  if (best?.last)
-    await record(symbol, {
-      ...best.last,
-      minutes: best.minutes,
-      news: (news ?? []).filter(
-        (a) =>
-          a.time <= best.last!.end && best.last!.end - a.time <= 6 * 3600000,
-      ),
-    });
+  const now = Date.now();
+  const best = selectSignals(
+    frames.map((f) => ({
+      minutes: f.minutes,
+      signals: f.last ? [f.last] : [],
+    })),
+  ).find((s) => s.end <= now && now - s.end < step);
+  if (best)
+    await record(
+      symbol,
+      {
+        ...best,
+        news: (news ?? []).filter(
+          (a) => a.time <= best.end && best.end - a.time <= 6 * 3600000,
+        ),
+      },
+      (spy) => radarContext(best, frames, lookup, spy),
+    );
 }
 
 const state = globalThis as typeof globalThis & {
@@ -191,7 +218,10 @@ export function startRadar() {
     } catch {
       console.warn("[radar] cycle interrompu");
     } finally {
-      state.radarTimer = setTimeout(cycle, step - (Date.now() % step) + 15000);
+      state.radarTimer = setTimeout(
+        cycle,
+        step - (Date.now() % step) + detectionDelayMs,
+      );
     }
   }
   state.radarTimer = setTimeout(cycle, 10000);

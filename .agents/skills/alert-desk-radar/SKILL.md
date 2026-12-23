@@ -31,3 +31,9 @@ OpenAI intervient après la sélection technique, seulement avec clé et actuali
 Commencer par le fait dominant, son horizon et sa limite. Montrer les composantes, la force relative, les actualités vérifiées, les explications concurrentes puis les scénarios conditionnels. Pour une statistique, indiquer effectif, coûts, horizon et comparabilité. Les données OHLCV décrivent le prix et le volume, sans identification des acheteurs agressifs ni des institutions.
 
 Exemple historique PLTR du 18 décembre 2026 à 16 h New York. Sur 15 min, 35 pour une sortie de compression, 30 pour un volume relatif de 2,02, 15 pour une clôture au 88e centième de la fourchette, 10 au-dessus du VWAP estimé. Total 90. L’heure exclut ce signal des alertes automatiques et des simulations à une heure. Les deux exemples intrajournaliers du mois ne valident pas une position conservée tout le week-end.
+
+## Rejeu historique du Laboratoire
+
+La v2 trie les figures et les joint avec « + ». La sélection commune vit dans selection.ts. Les durées concordantes utilisent les dernières bougies terminées de la séance encore valides. La force relative sur 30 minutes soustrait la variation de SPY à celle du titre sur six bougies consécutives. Ces étiquettes ne filtrent rien.
+
+Après ingestion séparée via POST /api/admin/backfill-intraday, POST /api/admin/radar-backfill lit 60 jours de bougies stockées et réserve dix séances au préchauffage. Les deux routes nécessitent le jeton admin. Pour le rejeu, envoyer {} ou {"symbols":["QQQ"]}. Inclure SPY lors de l’ingestion. Détection simulée 15 secondes après clôture, entrée à l’ouverture suivante. Aucun envoi ni analyse IA. Les données journalières du régime et de la résolution passent par le dépôt commun. Le rejeu ne reproduit ni les pannes ni les délais réels de diffusion.

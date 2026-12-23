@@ -82,10 +82,91 @@ assert.ok(
 );
 
 import { radarInput } from "../src/lib/radar/outcome-input.ts";
-const event = { end:t, score:90, patterns:["Cassure","VWAP"], volume:2, pressure:-0.8, minutes:15, direction:-1 };
-assert.deepEqual(radarInput("abc","SPY",event,t+12000),{
- source:"RADAR",signalId:"abc",symbol:"SPY",strategyKey:"Cassure",strategyVersion:1,
- direction:-1,detectedAt:t+12000,entry:{kind:"next_open"},costBps:10,
- context:{score:90,figures:event.patterns,volume:2,pressure:-0.8,minutes:15}
+const event = {
+  end: t,
+  score: 90,
+  patterns: ["Cassure", "VWAP"],
+  volume: 2,
+  pressure: -0.8,
+  minutes: 15,
+  direction: -1,
+};
+assert.deepEqual(radarInput("abc", "SPY", event, t + 12000), {
+  source: "RADAR",
+  signalId: "abc",
+  symbol: "SPY",
+  strategyKey: "Cassure + VWAP",
+  strategyVersion: 2,
+  direction: -1,
+  detectedAt: t + 12000,
+  entry: { kind: "next_open" },
+  costBps: 10,
+  context: {
+    score: 90,
+    figures: event.patterns,
+    volume: 2,
+    pressure: -0.8,
+    minutes: 15,
+  },
 });
-assert.equal(radarInput("abc","SPY",{...event,patterns:[]},t).strategyKey,"confluence");
+assert.equal(
+  radarInput("abc", "SPY", { ...event, patterns: [] }, t).strategyKey,
+  "confluence",
+);
+
+import { selectSignals, detectionDelayMs } from "../src/lib/radar/selection.ts";
+import { replay } from "../src/lib/radar/replay.ts";
+import { radarContext } from "../src/lib/radar/context.ts";
+const frame = (minutes, score, end = t) => ({
+  minutes,
+  signals: [{ ...event, score, end }],
+});
+const picks = selectSignals([
+  frame(5, 80),
+  frame(15, 80),
+  frame(60, 79),
+  frame(390, 100),
+  frame(5, 99, t + step),
+  frame(15, 90, t + step),
+  frame(5, 100, t + 66 * step),
+]);
+assert.deepEqual(
+  picks.map((s) => s.minutes),
+  [15, 5],
+);
+assert.equal(
+  radarInput("a", "SPY", { ...event, patterns: ["VWAP", "Cassure"] }, t)
+    .strategyKey,
+  "Cassure + VWAP",
+);
+const history = Array.from({ length: 11 }, (_, i) =>
+  bars.map((b) => ({
+    ...b,
+    t: b.t - [14, 13, 12, 11, 10, 7, 6, 5, 4, 3, 0][i] * 86400000,
+  })),
+).flat();
+history[history.length - 40] = xs[k];
+const end = xs[k].t + step;
+const run = (now) => replay("QQQ", history, byTime(bars), now);
+assert.equal(run(end).length, 0);
+const first = run(end + detectionDelayMs);
+assert.equal(first.length, 1);
+assert.ok(Math.abs(first[0].context.relative30mPct - 3.4) < 1e-8);
+assert.equal(first[0].detectedAt, end + 15000);
+const ids = new Set();
+for (let i = 0; i < 2; i++) {
+  const again = run(t + 78 * step);
+  assert.deepEqual(again, first);
+  again.forEach((s) => ids.add(s.signalId));
+}
+assert.equal(ids.size, 1);
+assert.deepEqual(
+  replay("QQQ", history.slice(78), byTime(bars), t + 78 * step),
+  [],
+);
+const past = frame(15, 90, end);
+past.signals.push({ ...event, end: end + step, direction: 1 });
+assert.deepEqual(
+  radarContext({ ...event, end }, [past], new Map(), byTime(bars)),
+  { agreeingMinutes: [15], relative30mPct: null },
+);

@@ -12,6 +12,7 @@ const regimes = {
   UNKNOWN: "Inconnu",
 };
 const labels = {
+  origin: "Origine",
   source: "Source",
   horizon: "Horizon",
   regime: "Régime SPY",
@@ -19,6 +20,7 @@ const labels = {
   split: "Détail",
 };
 const options = {
+  origin: { LIVE: "Observé", BACKFILL: "Rejoué" },
   source: { all: "Toutes", RADAR: "Radar", SETUPS: "Setups" },
   horizon: Object.fromEntries(
     HORIZONS.map((h, i) => [
@@ -35,7 +37,12 @@ const options = {
     "365": "1 an",
     all: "Tout l’historique",
   },
-  split: { none: "Par stratégie", symbol: "Par titre", regime: "Par régime" },
+  split: {
+    hour: "Par heure NY",
+    none: "Par stratégie",
+    symbol: "Par titre",
+    regime: "Par régime",
+  },
 };
 const pct = (v: number) =>
   v.toLocaleString("fr-FR", { style: "percent", maximumFractionDigits: 1 });
@@ -63,6 +70,7 @@ export default async function Lab({
     return typeof v === "string" && Object.hasOwn(options[k], v) ? v : fallback;
   }
   const filters = {
+    origin: pick("origin", "LIVE"),
     source: pick("source", "all"),
     regime: pick("regime", "all"),
     period: pick("period", "90"),
@@ -72,6 +80,7 @@ export default async function Lab({
   const { source, regime, period, horizon, split } = filters;
   const data = await prisma.signalOutcome.findMany({
     where: {
+      origin: filters.origin === "BACKFILL" ? "BACKFILL" : "LIVE",
       source: source === "RADAR" || source === "SETUPS" ? source : undefined,
       regime: regime === "all" ? undefined : (regime as keyof typeof regimes),
       horizon,
@@ -81,7 +90,14 @@ export default async function Lab({
           : { gte: new Date(new Date().getTime() - Number(period) * 86400000) },
     },
     select: {
+      origin: true,
+      detectedAt: true,
+      direction: true,
       source: true,
+      grossReturnPct: true,
+      benchmarkReturnPct: true,
+      mfePct: true,
+      maePct: true,
       strategyKey: true,
       strategyVersion: true,
       executionVersion: true,
@@ -95,9 +111,17 @@ export default async function Lab({
   const groups = groupOutcomes(
     data.map((r) => ({
       ...r,
+      grossReturnPct:
+        r.grossReturnPct === null ? null : Number(r.grossReturnPct),
+      benchmarkReturnPct:
+        r.benchmarkReturnPct === null ? null : Number(r.benchmarkReturnPct),
+      mfePct: r.mfePct === null ? null : Number(r.mfePct),
+      maePct: r.maePct === null ? null : Number(r.maePct),
       netReturnPct: r.netReturnPct === null ? null : Number(r.netReturnPct),
     })),
-    split === "symbol" || split === "regime" ? split : "none",
+    split === "hour" || split === "symbol" || split === "regime"
+      ? split
+      : "none",
   );
   const counts = {
     RESOLVED: 0,
@@ -111,7 +135,10 @@ export default async function Lab({
       <header>
         <h1 className="text-2xl font-bold">Laboratoire</h1>
         <p className="mt-2 text-sm text-ink-soft">
-          Rendements simulés du sous-jacent après frais ·{" "}
+          {filters.origin === "BACKFILL"
+            ? "Rejeu historique · détection simulée 15 s après clôture"
+            : "Signaux observés"}{" "}
+          · Rendements simulés du sous-jacent après frais ·{" "}
           {options.horizon[horizon]}{" "}
           {horizon === "15m" || horizon === "1h" ? (
             "· Bougies de 5 min terminées"
@@ -174,18 +201,37 @@ export default async function Lab({
               <tr>
                 <th className="text-left">Stratégie</th>
                 <th>Cas</th>
+                <th>Séances NY</th>
                 <th>Positifs</th>
                 <th>IC à 95 %</th>
                 <th>Moyenne nette</th>
                 <th>Médiane nette</th>
+                <th>Excès brut vs SPY</th>
+                <th>MFE moyenne</th>
+                <th>MAE moyenne</th>
               </tr>
             </thead>
             <tbody>
               {groups.map(
-                ({ key, row: r, n, rate, low, high, mean, median }) => (
+                ({
+                  key,
+                  row: r,
+                  n,
+                  rate,
+                  low,
+                  high,
+                  mean,
+                  median,
+                  hour,
+                  sessions,
+                  excess,
+                  mfe,
+                  mae,
+                }) => (
                   <tr key={key} className="border-t border-edge">
                     <td className="text-left">
                       {r.strategyKey}
+                      {split === "hour" && " · " + hour + " h NY"}
                       {split === "symbol"
                         ? " · " + r.symbol
                         : split === "regime"
@@ -200,12 +246,31 @@ export default async function Lab({
                       {n}
                       {n < 30 ? " *" : ""}
                     </td>
+                    <td>{sessions}</td>
                     <td>{pct(rate)}</td>
                     <td>
                       {pct(low)} – {pct(high)}
                     </td>
                     {net(mean)}
                     {net(median)}
+                    {[excess, mfe, mae].map((stat, i) => (
+                      <td key={i}>
+                        {stat ? (
+                          <>
+                            {stat.mean.toLocaleString("fr-FR", {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{" "}
+                            %{" "}
+                            <span className="text-xs text-ink-soft">
+                              (n={stat.n})
+                            </span>
+                          </>
+                        ) : (
+                          "— (n=0)"
+                        )}
+                      </td>
+                    ))}
                   </tr>
                 ),
               )}
@@ -214,7 +279,11 @@ export default async function Lab({
         )}
       </section>
       <p className="text-xs leading-5 text-ink-soft">
-        * Moins de 30 cas mesurés. Seuls les rendements nets strictement
+        Le découpage horaire et les séances utilisent la détection à New York.
+        L’excès soustrait au rendement brut celui du SPY orienté dans le sens du
+        signal. MFE et MAE indiquent les excursions maximales favorable et
+        défavorable. Chaque moyenne précise son nombre de valeurs disponibles.{" "}
+        <br />* Moins de 30 cas mesurés. Seuls les rendements nets strictement
         positifs comptent comme gains. L’intervalle de Wilson estime
         l’incertitude du taux de gains. Des signaux simultanés ou corrélés
         peuvent le rendre trop optimiste. Les résultats excluent les signaux

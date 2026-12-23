@@ -6,18 +6,26 @@ export function radarInput(
   symbol: string,
   event: EventData,
   detectedAt: number,
+  labels: Record<string, unknown> = {},
 ): SignalInput {
   const { score, patterns, volume, pressure, minutes } = event;
   return {
     source: "RADAR",
     signalId,
     symbol,
-    strategyKey: patterns[0] || "confluence",
+    strategyKey: [...patterns].sort().join(" + ") || "confluence",
     strategyVersion: Number(strategyVersion.slice(1)),
     direction: event.direction > 0 ? 1 : -1,
     detectedAt,
     entry: { kind: "next_open" },
     costBps: DEFAULT_COST_BPS,
-    context: { score, figures: [...patterns], volume, pressure, minutes },
+    context: {
+      ...labels,
+      score,
+      figures: [...patterns],
+      volume,
+      pressure,
+      minutes,
+    },
   };
 }
