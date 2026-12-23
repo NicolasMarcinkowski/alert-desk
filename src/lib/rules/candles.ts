@@ -58,12 +58,12 @@ export const CANDLE_RULES: readonly CandleRule[] = [
     [
       "hammer",
       "Marteau",
-      "Après une baisse, le rebond depuis le plus bas du jour pourrait annoncer une reprise.",
+      "Après une baisse, un rebond depuis le plus bas du jour annonce une reprise.",
     ],
     [
       "shooting_star",
       "Étoile filante",
-      "Après une hausse, le recul depuis le sommet du jour pourrait annoncer une baisse.",
+      "Après une hausse, un recul depuis le sommet du jour annonce une baisse.",
     ],
   ),
   // Corps opposés, recouvrement complet et dépassement strict sur un bord.
@@ -73,12 +73,12 @@ export const CANDLE_RULES: readonly CandleRule[] = [
     [
       "bullish_engulfing",
       "Englobante haussière",
-      "Les acheteurs effacent toute la baisse de la veille et pourraient garder la main.",
+      "Quand les acheteurs effacent toute la baisse de la veille, ils gardent la main.",
     ],
     [
       "bearish_engulfing",
       "Englobante baissière",
-      "Les vendeurs effacent toute la hausse de la veille et pourraient garder la main.",
+      "Quand les vendeurs effacent toute la hausse de la veille, ils gardent la main.",
     ],
   ),
   // Petit corps détaché sous le premier, puis reprise au-delà du milieu.
@@ -95,12 +95,12 @@ export const CANDLE_RULES: readonly CandleRule[] = [
     [
       "morning_star",
       "Étoile du matin",
-      "Après une forte baisse et une pause, le rebond du troisième jour pourrait se prolonger.",
+      "Après une forte baisse puis une pause, le rebond du troisième jour se prolonge.",
     ],
     [
       "evening_star",
       "Étoile du soir",
-      "Après une forte hausse et une pause, le recul du troisième jour pourrait se prolonger.",
+      "Après une forte hausse puis une pause, le recul du troisième jour se prolonge.",
     ],
   ),
   // Trois longs corps, clôtures dans le quart supérieur, ouvertures dans le corps précédent.
@@ -117,12 +117,12 @@ export const CANDLE_RULES: readonly CandleRule[] = [
     [
       "three_white_soldiers",
       "Trois soldats blancs",
-      "Trois hausses consécutives après un recul pourraient marquer le début d’une reprise.",
+      "Trois hausses consécutives après un recul marquent le début d’une reprise.",
     ],
     [
       "three_black_crows",
       "Trois corbeaux noirs",
-      "Trois baisses consécutives après une hausse pourraient annoncer un recul durable.",
+      "Trois baisses consécutives après une hausse annoncent un recul durable.",
     ],
   ),
   // Ouverture sous le plus bas, reprise de plus de la moitié, sans englober.
@@ -133,12 +133,12 @@ export const CANDLE_RULES: readonly CandleRule[] = [
     [
       "piercing_line",
       "Pénétrante",
-      "Malgré une ouverture en baisse, les acheteurs récupèrent plus de la moitié du recul et pourraient poursuivre le rebond.",
+      "Malgré une ouverture en baisse, les acheteurs récupèrent plus de la moitié du recul : le rebond se poursuit.",
     ],
     [
       "dark_cloud_cover",
       "Couverture en nuage noir",
-      "Malgré une ouverture en hausse, les vendeurs effacent plus de la moitié du gain et pourraient accentuer le recul.",
+      "Malgré une ouverture en hausse, les vendeurs effacent plus de la moitié du gain : le recul s’accentue.",
     ],
   ),
   // Petit corps opposé strictement intérieur, au plus la moitié du premier.
@@ -154,12 +154,12 @@ export const CANDLE_RULES: readonly CandleRule[] = [
     [
       "bullish_harami",
       "Harami haussier",
-      "Une petite hausse après une forte baisse pourrait annoncer la fin du recul.",
+      "Une petite hausse après une forte baisse annonce la fin du recul.",
     ],
     [
       "bearish_harami",
       "Harami baissier",
-      "Une petite baisse après une forte hausse pourrait annoncer la fin de la progression.",
+      "Une petite baisse après une forte hausse annonce la fin de la progression.",
     ],
   ),
 ];

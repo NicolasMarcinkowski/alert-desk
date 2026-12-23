@@ -45,6 +45,7 @@ jobs:
             echo "::endgroup::"
           done
           node --experimental-strip-types test/check-radar.mjs
+          node --experimental-strip-types test/check-candles.mjs
           node test/check-outcomes-statistics.mjs
           node test/check-skill-radar.mjs
 

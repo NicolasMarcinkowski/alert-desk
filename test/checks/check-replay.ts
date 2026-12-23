@@ -188,6 +188,70 @@ const s = (over: Partial<typeof base>) => ({ ...base, ...over }) as Arg;
   check("même jour", [r.activation, r.resolution], [null, null]);
 }
 
+/* ---------- next_open_anchored (règles « détecteur », plan en ATR) ---------- */
+// Plan : entrée théorique 100, ATR 2, stop à 1,5 ATR (97), objectif à 3 ATR (106),
+// annulation si l'ouverture dépasse entrée + 1 ATR (102), sortie après 10 séances.
+const anchored = {
+  direction: "CALL" as "CALL" | "PUT",
+  entry: 100,
+  stop: 97,
+  target1: 106,
+  timeStopDays: 10,
+  entryMode: "next_open_anchored",
+  entryWindowDays: 0,
+  cancelGapAtr: 1,
+  exitRule: "levels",
+  atrAtSignal: 2,
+  signalDay: "2026-01-05",
+};
+const a = (over: Partial<typeof anchored>) => ({ ...anchored, ...over }) as Arg;
+// A1. Ouverture à 101 (+1) : stop → 98, objectif → 107. J2 touche 107 → +2 R exactement
+// ((107 − 101) / (101 − 98) = 2), et non (106 − 101) / (101 − 97) = 1,25 R.
+{
+  const r = replaySetup(a({}), [bar(0, 99, 101, 98, 100), bar(1, 101, 102, 100.5, 101.5), bar(2, 102, 107.2, 101.5, 107)]);
+  check("ancré : objectif décalé avec l'ouverture", [r.activation?.fill, r.resolution?.state, r.resolution?.outcomeR], [101, "TARGET", 2]);
+}
+// A2. Ouverture à 97,2, tout près de l'ancien stop (97), plus bas du jour 97,1
+// (stop d'origine non touché), plus haut 106,1. Avec « next_open » le risque
+// serait de 0,2 et l'objectif 106 vaudrait (106 − 97,2) / 0,2 = +44 R. Ancré :
+// stop → 94,2, objectif → 103,2, atteint → +2 R.
+{
+  const bars = [bar(0, 99, 101, 98, 100), bar(1, 97.2, 106.1, 97.1, 105)];
+  const r = replaySetup(a({}), bars);
+  check("ancré : pas de R gonflé par une ouverture près du stop", [r.resolution?.state, Math.round((r.resolution?.outcomeR ?? 0) * 1e6) / 1e6], ["TARGET", 2]);
+  const plain = replaySetup(a({ entryMode: "next_open" }), bars);
+  check("(référence) next_open sur les mêmes bougies", Math.round(plain.resolution?.outcomeR ?? 0), 44);
+}
+// A3. Ouverture à 99 : stop → 96. Le plus bas du jour (95,9) le touche → −1 R
+{
+  const r = replaySetup(a({}), [bar(0, 99, 101, 98, 100), bar(1, 99, 99.5, 95.9, 96.5)]);
+  check("ancré : stop décalé", [r.resolution?.state, r.resolution?.resolution, r.resolution?.outcomeR], ["STOPPED", "stop", -1]);
+}
+// A4. Ouverture sous l'ANCIEN stop (96 < 97) : pas d'annulation, le plan suit
+// (stop → 93, objectif → 102) ; ni stop ni objectif en 10 séances → sortie au temps
+{
+  const bars = [bar(0, 99, 101, 98, 100), bar(1, 96, 97, 95, 96.5)];
+  for (let d = 2; d <= 10; d++) bars.push(bar(d, 96.5, 97.5, 95.5, 97.5));
+  const r = replaySetup(a({}), bars);
+  check("ancré : ouverture sous l'ancien stop non annulée", [r.resolution?.state, r.resolution?.outcomeR], ["TIME_STOP", 0.5]);
+}
+// A5. Gap favorable au-delà de entrée + 1 ATR (102,5 > 102) → annulé, comme les autres modes
+{
+  const r = replaySetup(a({}), [bar(0, 99, 101, 98, 100), bar(1, 102.5, 103, 102, 102.8)]);
+  check("ancré : gap favorable annulé", [r.resolution?.state, r.resolution?.resolution], ["CANCELLED", "gap_cancel"]);
+}
+// A6. PUT miroir : entrée 100, stop 103, objectif 94. Ouverture 99 → stop 102, objectif 93 ;
+// J1 descend à 92,9 → +2 R
+{
+  const r = replaySetup(a({ direction: "PUT", stop: 103, target1: 94 }), [bar(0, 101, 102, 99, 100), bar(1, 99, 99.5, 92.9, 93.5)]);
+  check("ancré : PUT miroir", [r.resolution?.state, r.resolution?.outcomeR], ["TARGET", 2]);
+}
+// A7. Gap traversant le stop décalé un jour suivant : tarifé à l'ouverture (< −1 R)
+{
+  const r = replaySetup(a({}), [bar(0, 99, 101, 98, 100), bar(1, 100, 100.5, 99.5, 100), bar(2, 95.5, 96, 95, 95.5)]);
+  check("ancré : gap traversant tarifé à l'ouverture", [r.resolution?.resolution, r.resolution?.outcomeR], ["stop_gap", -1.5]);
+}
+
 if (failures > 0) {
   console.error(`\n${failures} échec(s)`);
   process.exit(1);

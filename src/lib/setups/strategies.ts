@@ -92,7 +92,11 @@ export type ExitRule = "levels" | "close_above_sma5";
  *    anti-gap (S2/S3) — les échecs par gap de retour restent dans les stats
  *  - "level_cross"  : niveau à franchir sous entryWindowDays séances (S1)
  */
-export type EntryMode = "signal_close" | "next_open" | "level_cross";
+export type EntryMode =
+  | "signal_close"
+  | "next_open"
+  | "next_open_anchored" // règles « détecteur » : stop et objectif suivent l'ouverture réelle
+  | "level_cross";
 
 export interface SetupSignal {
   strategy: string;

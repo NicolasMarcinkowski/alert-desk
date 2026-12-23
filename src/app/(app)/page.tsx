@@ -62,7 +62,7 @@ export default async function DashboardPage() {
               <span className="ml-auto text-xs text-ink-soft">
                 {r.state === "ACTIVE" ? "En suivi" : "Signal"} · {r.signalDay}
               </span>
-              <FreshnessBadge kind="stale" />
+              <FreshnessBadge kind="eod" />
             </div>
             <dl className="my-3 grid grid-cols-3 gap-2 text-sm tabular-nums">
               {(

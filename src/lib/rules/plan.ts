@@ -95,7 +95,9 @@ export function detectorStrategy(rule: DetectorRule): StrategyFn {
       target1: lvl(entry + sign * plan.targetAtr * atr14),
       target2: null,
       timeStopDays: plan.timeStopDays,
-      entryMode: "next_open",
+      // Plan défini en écarts depuis l'entrée : stop et objectif suivront le
+      // prix d'ouverture réel (voir replay.ts).
+      entryMode: "next_open_anchored",
       entryWindowDays: 0,
       cancelGapAtr: plan.cancelGapAtr,
       exitRule: "levels",

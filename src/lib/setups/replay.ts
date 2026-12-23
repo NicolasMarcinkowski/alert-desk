@@ -14,7 +14,12 @@
  *    ouverture du lendemain, inconditionnelle hors anti-gap (le R est alors
  *    recalculé sur le prix d'ouverture réel — les cassures qui échouent par
  *    gap de retour RESTENT dans les stats) ; level_cross = franchissement du
- *    niveau sous entryWindowDays séances, entrée modélisée au niveau.
+ *    niveau sous entryWindowDays séances, entrée modélisée au niveau ;
+ *    next_open_anchored = ouverture du lendemain, mais le plan est défini en
+ *    ÉCARTS depuis l'entrée (règles « détecteur » : stop à k ATR de l'entrée)
+ *    — stop et objectif sont donc décalés de (ouverture − entrée théorique).
+ *    Le risque reste constant : pas d'annulation sur gap adverse, et jamais de
+ *    R artificiellement gonflé par une ouverture tombée près du stop.
  */
 
 import { sma } from "@/lib/indicators";
@@ -27,7 +32,7 @@ export interface ReplayableSetup {
   stop: number;
   target1: number;
   timeStopDays: number;
-  /** "signal_close" | "next_open" | "level_cross" */
+  /** "signal_close" | "next_open" | "next_open_anchored" | "level_cross" */
   entryMode: string;
   /** Fenêtre de franchissement (séances) — level_cross seulement. */
   entryWindowDays: number;
@@ -92,7 +97,9 @@ export function replaySetup(
 
   // --- Entrée selon le mode
   let activation: ReplayActivation | null = null;
-  if (setup.entryMode === "next_open") {
+  if (setup.entryMode === "next_open_anchored") {
+    activation = { activatedAtMs: first.t, barIndex: startIdx, fill: first.o };
+  } else if (setup.entryMode === "next_open") {
     // Gap ADVERSE au-delà du stop : personne n'entre un trade déjà invalidé
     // (et R deviendrait ≤ 0) — annulation documentée, pas un trade fantôme.
     const adverse = sign > 0 ? first.o <= stop : first.o >= stop;
@@ -125,7 +132,11 @@ export function replaySetup(
   }
 
   const fill = activation.fill;
-  const rEff = Math.abs(fill - stop);
+  // Plan ancré à l'entrée réelle : stop et objectif suivent le prix d'ouverture.
+  const shift = setup.entryMode === "next_open_anchored" ? fill - entry : 0;
+  const stopLevel = stop + shift;
+  const targetLevel = target1 + shift;
+  const rEff = Math.abs(fill - stopLevel);
   if (rEff <= 0) return cancelled("gap_cancel_adverse", first.t);
 
   // --- Suivi stop / target / time-stop à partir de la bougie d'activation
@@ -135,7 +146,7 @@ export function replaySetup(
     days++;
 
     // Stop d'abord (conservateur : ordre intrajournalier inconnu)
-    const stopHit = sign > 0 ? b.l <= stop : b.h >= stop;
+    const stopHit = sign > 0 ? b.l <= stopLevel : b.h >= stopLevel;
     if (stopHit) {
       // La position existait-elle déjà à l'ouverture de cette bougie ?
       // level_cross sur sa bougie d'activation : non (l'entrée est intraday).
@@ -143,7 +154,7 @@ export function replaySetup(
         setup.entryMode === "level_cross" && i === activation.barIndex
       );
       const gapThrough =
-        positionAtOpen && (sign > 0 ? b.o <= stop : b.o >= stop);
+        positionAtOpen && (sign > 0 ? b.o <= stopLevel : b.o >= stopLevel);
       return {
         activation,
         resolution: {
@@ -172,14 +183,14 @@ export function replaySetup(
         };
       }
     } else {
-      const targetHit = sign > 0 ? b.h >= target1 : b.l <= target1;
+      const targetHit = sign > 0 ? b.h >= targetLevel : b.l <= targetLevel;
       if (targetHit) {
         return {
           activation,
           resolution: {
             state: "TARGET",
             resolution: "target1",
-            outcomeR: (sign * (target1 - fill)) / rEff,
+            outcomeR: (sign * (targetLevel - fill)) / rEff,
             resolvedAtMs: b.t,
           },
         };

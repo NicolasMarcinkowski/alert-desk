@@ -17,6 +17,7 @@
  */
 
 import type { Bar } from "@/lib/marketdata/bars";
+import type { StrategyFn } from "@/lib/setups/strategies";
 
 export type RuleFamily =
   | "chandelier"
@@ -54,6 +55,18 @@ export interface CandleRule {
   minBars: number;
   /** true si la figure est complète sur la DERNIÈRE bougie de `bars`. */
   detect(bars: Bar[]): boolean;
+}
+
+/** Règle complète du registre : identité, explication, plan et fonction d'évaluation. */
+export interface RuleDefinition {
+  key: string;
+  label: string;
+  theorem: string;
+  family: RuleFamily;
+  /** MIXTE = émet dans les deux sens selon le cas. */
+  direction: RuleDirection | "MIXTE";
+  plan: PlanName;
+  fn: StrategyFn;
 }
 
 export type RuleVerdict = "VALIDEE" | "EN_OBSERVATION" | "NON_CONCLUANTE";

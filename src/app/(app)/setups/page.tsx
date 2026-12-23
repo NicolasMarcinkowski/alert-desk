@@ -1,98 +1,147 @@
+import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { PageTitle } from "@/components/ui/PagePlaceholder";
-import { STRATEGY_LABELS } from "@/lib/setups/strategies";
+import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
+import { RULE_BY_KEY } from "@/lib/rules/all";
+import { formatEvidence } from "@/lib/rules/format";
+import type { Evidence } from "@/lib/rules/types";
 import type { Setup } from "@/generated/prisma";
 
 export const dynamic = "force-dynamic";
 
-/** Fenêtre d'historique affichée / utilisée pour les stats (jours). */
-const HISTORY_DAYS = 120;
+/** Fenêtre d'historique affichée (jours). */
+const HISTORY_DAYS = 180;
 
 const STATE_LABELS: Record<string, string> = {
-  SIGNALED: "Signalé",
+  SIGNALED: "À saisir",
   ACTIVE: "En position",
   CANCELLED: "Annulé",
   STOPPED: "Stop",
-  TARGET: "Target",
-  TIME_STOP: "Time-stop",
+  TARGET: "Objectif atteint",
+  TIME_STOP: "Sortie au temps",
 };
 
 function fmt(d: unknown): string {
-  return Number(d).toLocaleString("fr-FR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return Number(d).toLocaleString("fr-FR", { maximumFractionDigits: 2 });
 }
 
+const label = (key: string) => RULE_BY_KEY.get(key)?.label ?? key;
+
+// Statuts et sens : accent / ambre / neutre — vert et rouge sont réservés aux résultats.
 function StateChip({ state }: { state: string }) {
-  const cls =
-    state === "ACTIVE"
-      ? "border-accent/40 bg-accent/10 text-accent"
-      : state === "SIGNALED"
-        ? "border-edge bg-surface-2 text-ink-soft"
-        : "border-edge-soft bg-surface-2/50 text-ink-mute";
+  const tone =
+    state === "SIGNALED" || state === "ACTIVE"
+      ? "border-accent/30 bg-accent/10 text-accent"
+      : "border-edge bg-surface-2 text-ink-soft";
   return (
-    <span
-      className={`rounded border px-1.5 py-px text-[10px] font-semibold ${cls}`}
-    >
+    <span className={`rounded border px-1.5 py-px text-[11px] font-semibold ${tone}`}>
       {STATE_LABELS[state] ?? state}
     </span>
   );
 }
 
-function DirectionChip({ direction }: { direction: string }) {
-  return (
-    <span className="rounded border border-edge px-1.5 py-px font-mono text-[10px] font-semibold text-ink-soft">
-      {direction}
-    </span>
+function Action({ direction }: { direction: string }) {
+  return direction === "CALL" ? (
+    <span className="font-semibold text-accent">Achat</span>
+  ) : (
+    <span className="font-semibold text-warn">Vente ou achat de put</span>
   );
 }
 
 function OutcomeR({ value }: { value: number }) {
-  const cls = value > 0 ? "text-gain" : value < 0 ? "text-loss" : "text-ink-soft";
   return (
-    <span className={`font-mono text-xs font-semibold ${cls}`}>
+    <span
+      className={`font-mono tabular-nums ${
+        value > 0 ? "text-gain" : value < 0 ? "text-loss" : "text-ink-soft"
+      }`}
+    >
       {value > 0 ? "+" : ""}
       {value.toFixed(2)} R
     </span>
   );
 }
 
+function entryText(s: Setup): string {
+  switch (s.entryMode) {
+    case "level_cross":
+      return s.state === "ACTIVE"
+        ? `Entrée ${fmt(s.entry)}`
+        : `Acheter au franchissement de ${fmt(s.entry)} (valable ${s.entryWindowDays} séances)`;
+    case "signal_close":
+      return `Entrée à la clôture, ${fmt(s.entry)}`;
+    default:
+      return s.state === "ACTIVE"
+        ? `Entrée ${fmt(s.entry)}`
+        : `Entrée à l'ouverture de la prochaine séance (repère ${fmt(s.entry)})`;
+  }
+}
+
 function Sizing({ setup, capital }: { setup: Setup; capital: number | null }) {
   if (capital === null) {
     return (
       <p className="text-xs text-ink-mute">
-        Risque {Number(setup.riskPct)} % — renseigne ton capital (Réglages →
-        Trading) pour l&apos;estimation en contrats.
+        Renseigne ton capital dans{" "}
+        <Link href="/reglages?tab=trading" className="text-accent">
+          Réglages › Trading
+        </Link>{" "}
+        pour obtenir la taille de position.
       </p>
     );
   }
-  const r = Math.abs(Number(setup.entry) - Number(setup.stop));
-  // Niveaux dégénérés (entry = stop) : division par zéro → contrats infinis
-  if (r <= 0) {
-    return (
-      <p className="text-xs text-ink-mute">
-        Niveaux dégénérés (R = 0) — signal à ignorer, ne pas trader.
-      </p>
-    );
-  }
+  const entry = Number(setup.entry);
+  const r = Math.abs(entry - Number(setup.stop));
+  if (r <= 0) return null;
   const riskAmount = (capital * Number(setup.riskPct)) / 100;
-  const contracts = Math.floor(
-    riskAmount / (Number(setup.deltaAssumed) * r * 100)
-  );
-  const premiumCap = riskAmount * 1.5;
+  const shares = Math.floor(riskAmount / r);
+  const contracts = Math.floor(riskAmount / (Number(setup.deltaAssumed) * r * 100));
   return (
-    <p className="text-xs text-ink-mute">
-      Risque {Number(setup.riskPct)} % ≈ {fmt(riskAmount)} → ~{contracts}{" "}
-      contrat{contracts > 1 ? "s" : ""} (Δ {Number(setup.deltaAssumed)}, sans
-      conversion de change) · prime totale ≤ {fmt(premiumCap)} — c&apos;est ELLE
-      la perte max réelle{contracts === 0 ? " · 0 contrat entier : spread obligatoire" : ""}.
+    <p className="text-xs text-ink-soft">
+      Taille pour {fmt(setup.riskPct)} % de risque, soit {fmt(riskAmount)} :{" "}
+      <strong className="text-ink">
+        {shares} action{shares > 1 ? "s" : ""}
+      </strong>{" "}
+      (environ {fmt(shares * entry)}) ou{" "}
+      <strong className="text-ink">
+        {contracts} contrat{contracts > 1 ? "s" : ""}
+      </strong>{" "}
+      d&apos;option, prime totale plafonnée à {fmt(riskAmount * 1.5)}
+      {contracts === 0 ? " — moins d'un contrat : passer par un spread" : ""}.
     </p>
   );
 }
 
-export default async function SetupsPage() {
+function RecommendationCard({ s, capital }: { s: Setup; capital: number | null }) {
+  const evidence = s.evidence as unknown as Evidence | null;
+  return (
+    <article className="rounded-xl border border-edge bg-surface p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="font-mono text-lg font-bold">{s.symbol}</span>
+        <Action direction={s.direction} />
+        <StateChip state={s.state} />
+        <FreshnessBadge kind="eod" />
+        <span className="ml-auto text-xs text-ink-mute">signal du {s.signalDay}</span>
+      </div>
+      <p className="mb-1 text-sm">{label(s.strategy)}</p>
+      <p className="mb-2 font-mono text-sm">
+        {entryText(s)} · Stop {fmt(s.stop)} · Objectif {fmt(s.target1)}
+        <span className="text-ink-mute"> · sortie au plus tard après {s.timeStopDays} séances</span>
+      </p>
+      <Sizing setup={s} capital={capital} />
+      <p className="mt-2 text-xs text-ink-soft">{s.optionAdvice}</p>
+      {evidence && (
+        <Link
+          href={`/classement#${evidence.ruleKey}`}
+          className="mt-2 block text-xs text-accent hover:underline"
+        >
+          {formatEvidence(evidence)} →
+        </Link>
+      )}
+    </article>
+  );
+}
+
+export default async function RecommendationsPage() {
   const session = await auth();
   const since = new Date();
   since.setUTCDate(since.getUTCDate() - HISTORY_DAYS);
@@ -109,175 +158,131 @@ export default async function SetupsPage() {
   ]);
   const capital = user?.capital ? Number(user.capital) : null;
 
-  const open = setups.filter(
-    (s) => s.state === "SIGNALED" || s.state === "ACTIVE"
-  );
-  const resolved = setups.filter(
-    (s) => s.state !== "SIGNALED" && s.state !== "ACTIVE"
-  );
-
-  // Stats par stratégie sur les issues mesurées (hors annulations)
-  const stats = new Map<
-    string,
-    { total: number; wins: number; sumR: number; measured: number }
-  >();
-  for (const s of resolved) {
-    if (s.state === "CANCELLED") continue;
-    const st = stats.get(s.strategy) ?? {
-      total: 0,
-      wins: 0,
-      sumR: 0,
-      measured: 0,
-    };
-    st.total++;
-    if (s.outcomeR !== null) {
-      st.measured++;
-      st.sumR += Number(s.outcomeR);
-      if (Number(s.outcomeR) > 0) st.wins++;
-    }
-    stats.set(s.strategy, st);
-  }
+  const isOpen = (s: Setup) => s.state === "SIGNALED" || s.state === "ACTIVE";
+  const recos = setups.filter((s) => s.recommended);
+  const toTake = recos.filter((s) => s.state === "SIGNALED");
+  const inPosition = recos.filter((s) => s.state === "ACTIVE");
+  const closed = recos.filter((s) => !isOpen(s));
+  const measured = closed.filter((s) => s.state !== "CANCELLED" && s.outcomeR !== null);
+  const sumR = measured.reduce((sum, s) => sum + Number(s.outcomeR), 0);
+  const wins = measured.filter((s) => Number(s.outcomeR) > 0).length;
+  const watching = setups.filter((s) => !s.recommended);
 
   return (
     <div>
       <PageTitle
-        title="Setups"
-        subtitle="Signaux options mécaniques (playbook) · scanner en fin de séance US · paper tracking automatique"
+        title="Recommandations"
+        subtitle="Signaux des règles validées par dix ans d'historique · calculés à la clôture de la séance US"
       />
 
-      <p className="mb-5 max-w-3xl rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-xs leading-relaxed text-warn">
-        Signaux générés par des règles documentées, non validés par backtest —
-        aide à la décision, pas un conseil. Le stop sur le sous-jacent ne borne
-        pas la perte d&apos;une option : seule la prime la borne. Paper d&apos;abord
-        (≥ 30 signaux par stratégie), spread par défaut sur petit capital.
-      </p>
-
-      <h2 className="mb-3 text-sm font-semibold">
-        En cours ({open.length})
-      </h2>
-      {open.length === 0 && (
-        <p className="mb-6 rounded-xl border border-edge bg-surface p-4 text-sm text-ink-mute">
-          Aucun setup ouvert. Le scanner tourne dans les 25 dernières minutes
-          de la séance US via <span className="font-mono">/api/cron/setups</span>{" "}
-          (cron NAS toutes les 15 min, garde DST intégrée) — la plupart des
-          séances ne produisent aucun signal : c&apos;est normal, les filtres
-          sont stricts.
+      <h2 className="mb-3 text-sm font-semibold">À saisir ({toTake.length})</h2>
+      {toTake.length === 0 ? (
+        <p className="mb-6 rounded-xl border border-edge bg-surface p-4 text-sm text-ink-soft">
+          Aucune recommandation à saisir aujourd&apos;hui.{" "}
+          <Link href="/classement" className="text-accent">
+            Voir les règles et leurs résultats →
+          </Link>
         </p>
+      ) : (
+        <div className="mb-6 grid gap-3 lg:grid-cols-2">
+          {toTake.map((s) => (
+            <RecommendationCard key={s.id} s={s} capital={capital} />
+          ))}
+        </div>
       )}
-      <div className="mb-8 flex flex-col gap-3">
-        {open.map((s) => {
-          const r = Math.abs(Number(s.entry) - Number(s.stop));
-          return (
-            <div
-              key={s.id}
-              className="rounded-xl border border-edge bg-surface p-4"
-            >
-              <div className="mb-1 flex flex-wrap items-center gap-2">
-                <span className="font-mono text-sm font-semibold">
-                  {s.symbol}
-                </span>
-                <DirectionChip direction={s.direction} />
-                <span className="text-sm">
-                  {STRATEGY_LABELS[s.strategy] ?? s.strategy}
-                </span>
-                <StateChip state={s.state} />
-                <span className="ml-auto text-xs text-ink-mute">
-                  signalé le {s.signalDay}
-                </span>
-              </div>
-              <p className="mb-1 font-mono text-sm">
-                Entrée {fmt(s.entry)} · Stop {fmt(s.stop)} · T1{" "}
-                {fmt(s.target1)}
-                {s.target2 !== null ? ` · T2 ${fmt(s.target2)}` : ""}{" "}
-                <span className="text-ink-mute">
-                  (R = {fmt(r)} · time-stop {s.timeStopDays} séances)
-                </span>
-              </p>
-              <p className="mb-2 text-xs text-ink-soft">{s.optionAdvice}</p>
-              <Sizing setup={s} capital={capital} />
-            </div>
-          );
-        })}
-      </div>
+
+      {inPosition.length > 0 && (
+        <>
+          <h2 className="mb-3 text-sm font-semibold">En position ({inPosition.length})</h2>
+          <div className="mb-6 grid gap-3 lg:grid-cols-2">
+            {inPosition.map((s) => (
+              <RecommendationCard key={s.id} s={s} capital={capital} />
+            ))}
+          </div>
+        </>
+      )}
 
       <h2 className="mb-3 text-sm font-semibold">
-        Paper tracking — {HISTORY_DAYS} derniers jours
+        Résultats des recommandations — {HISTORY_DAYS} derniers jours
       </h2>
-      <div className="mb-6 overflow-x-auto rounded-xl border border-edge bg-surface">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-edge text-left text-xs text-ink-mute">
-              <th className="px-3 py-2 font-medium">Stratégie</th>
-              <th className="px-3 py-2 font-medium">Issues mesurées</th>
-              <th className="px-3 py-2 font-medium">Hit rate</th>
-              <th className="px-3 py-2 font-medium">Σ R</th>
-              <th className="px-3 py-2 font-medium">Moy. R</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...stats.entries()].map(([key, st]) => (
-              <tr key={key} className="border-b border-edge-soft last:border-0">
-                <td className="px-3 py-2">{STRATEGY_LABELS[key] ?? key}</td>
-                <td className="px-3 py-2 font-mono">{st.measured}</td>
-                <td className="px-3 py-2 font-mono">
-                  {st.measured > 0
-                    ? `${Math.round((st.wins / st.measured) * 100)} %`
-                    : "—"}
-                </td>
-                <td className="px-3 py-2">
-                  {st.measured > 0 ? <OutcomeR value={st.sumR} /> : "—"}
-                </td>
-                <td className="px-3 py-2">
-                  {st.measured > 0 ? (
-                    <OutcomeR value={st.sumR / st.measured} />
-                  ) : (
-                    "—"
-                  )}
-                </td>
+      {measured.length === 0 ? (
+        <p className="mb-6 rounded-xl border border-edge bg-surface p-4 text-sm text-ink-soft">
+          Aucune recommandation n&apos;est encore arrivée à son terme.
+        </p>
+      ) : (
+        <div className="mb-6 overflow-x-auto rounded-xl border border-edge bg-surface">
+          <p className="border-b border-edge px-3 py-2 text-sm">
+            {measured.length} terminée{measured.length > 1 ? "s" : ""} ·{" "}
+            {Math.round((wins / measured.length) * 100)} % de gagnantes · total{" "}
+            <OutcomeR value={sumR} /> · moyenne <OutcomeR value={sumR / measured.length} />
+          </p>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-edge text-left text-xs text-ink-mute">
+                <th className="px-3 py-2 font-medium">Signal</th>
+                <th className="px-3 py-2 font-medium">Titre</th>
+                <th className="px-3 py-2 font-medium">Règle</th>
+                <th className="px-3 py-2 font-medium">Issue</th>
+                <th className="px-3 py-2 font-medium">Résultat</th>
               </tr>
-            ))}
-            {stats.size === 0 && (
-              <tr>
-                <td colSpan={5} className="px-3 py-3 text-xs text-ink-mute">
-                  Aucune issue mesurée pour l&apos;instant — les statistiques se
-                  remplissent au fil des signaux résolus (stop, target ou
-                  time-stop). Ne rien conclure sous 30 signaux par stratégie.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {closed.slice(0, 40).map((s) => (
+                <tr key={s.id} className="border-b border-edge-soft last:border-0">
+                  <td className="px-3 py-2 font-mono text-xs">{s.signalDay}</td>
+                  <td className="px-3 py-2 font-mono">{s.symbol}</td>
+                  <td className="px-3 py-2">{label(s.strategy)}</td>
+                  <td className="px-3 py-2">
+                    <StateChip state={s.state} />
+                  </td>
+                  <td className="px-3 py-2">
+                    {s.outcomeR !== null ? (
+                      <OutcomeR value={Number(s.outcomeR)} />
+                    ) : (
+                      <span className="text-xs text-ink-mute">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      {resolved.length > 0 && (
-        <>
-          <h2 className="mb-3 text-sm font-semibold">Signaux résolus</h2>
-          <div className="overflow-x-auto rounded-xl border border-edge bg-surface">
+      <details className="rounded-xl border border-edge bg-surface">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">
+          Signaux en observation ({watching.length})
+          <span className="ml-2 font-normal text-ink-mute">
+            règles non validées : suivies en silence, jamais notifiées
+          </span>
+        </summary>
+        {watching.length === 0 ? (
+          <p className="px-4 pb-4 text-sm text-ink-soft">Aucun signal en observation.</p>
+        ) : (
+          <div className="overflow-x-auto border-t border-edge">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-edge text-left text-xs text-ink-mute">
                   <th className="px-3 py-2 font-medium">Signal</th>
-                  <th className="px-3 py-2 font-medium">Symbole</th>
-                  <th className="px-3 py-2 font-medium">Stratégie</th>
-                  <th className="px-3 py-2 font-medium">Issue</th>
+                  <th className="px-3 py-2 font-medium">Titre</th>
+                  <th className="px-3 py-2 font-medium">Sens</th>
+                  <th className="px-3 py-2 font-medium">Règle</th>
+                  <th className="px-3 py-2 font-medium">État</th>
                   <th className="px-3 py-2 font-medium">Résultat</th>
                 </tr>
               </thead>
               <tbody>
-                {resolved.slice(0, 30).map((s) => (
-                  <tr
-                    key={s.id}
-                    className="border-b border-edge-soft last:border-0"
-                  >
-                    <td className="px-3 py-2 font-mono text-xs">
-                      {s.signalDay}
-                    </td>
-                    <td className="px-3 py-2 font-mono">
-                      {s.symbol}{" "}
-                      <span className="text-ink-mute">{s.direction}</span>
+                {watching.slice(0, 60).map((s) => (
+                  <tr key={s.id} className="border-b border-edge-soft last:border-0">
+                    <td className="px-3 py-2 font-mono text-xs">{s.signalDay}</td>
+                    <td className="px-3 py-2 font-mono">{s.symbol}</td>
+                    <td className="px-3 py-2 text-xs text-ink-soft">
+                      {s.direction === "CALL" ? "Hausse" : "Baisse"}
                     </td>
                     <td className="px-3 py-2">
-                      {STRATEGY_LABELS[s.strategy] ?? s.strategy}
+                      <Link href={`/classement#${s.strategy}`} className="hover:text-accent">
+                        {label(s.strategy)}
+                      </Link>
                     </td>
                     <td className="px-3 py-2">
                       <StateChip state={s.state} />
@@ -294,8 +299,8 @@ export default async function SetupsPage() {
               </tbody>
             </table>
           </div>
-        </>
-      )}
+        )}
+      </details>
     </div>
   );
 }

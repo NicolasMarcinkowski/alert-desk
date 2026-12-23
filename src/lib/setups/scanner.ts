@@ -5,11 +5,16 @@
  *  1. mesure l'issue des setups ouverts sur les bougies clôturées écoulées
  *     (paper tracking : gap d'annulation, entrée, stop, target, time-stop),
  *     et re-tente les notifications jamais parties ;
- *  2. évalue les stratégies du playbook sur des bougies FRAÎCHES (jamais le
- *     bar-cache 6 h — le volume du jour y serait périmé) + cours live +
- *     analyse options EOD (SPY/QQQ) + earnings fail-closed ;
- *  3. journalise TOUT : signaux créés, données manquantes (fail-loud),
- *     et notifie les utilisateurs ayant un canal actif.
+ *  2. évalue TOUTES les règles du registre (`lib/rules/all.ts` : playbook,
+ *     règles systématiques, chandeliers) sur les 20 titres, avec des bougies
+ *     FRAÎCHES (jamais le bar-cache 6 h — le volume du jour y serait périmé) +
+ *     cours live + analyse options EOD (ETF) + earnings fail-closed ;
+ *  3. journalise TOUT : signaux créés, données manquantes (fail-loud).
+ *
+ * RECOMMANDATION : un signal n'est notifié et mis en avant que si sa règle est
+ * VALIDÉE par l'étude historique au moment du signal (`rule_studies`). Les
+ * autres signaux sont enregistrés et suivis en silence (observation) : ce
+ * suivi est ce qui permettra un jour de les valider — ou non.
  *
  * Les conventions de mesure vivent dans ./replay (logique pure testable).
  */
@@ -28,12 +33,11 @@ import { replaySetup } from "./replay";
 import { registerSignal } from "@/lib/outcomes/repository";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { desiredLevelAlerts } from "./level-alerts";
-import {
-  SETUPS_UNIVERSE,
-  STRATEGIES,
-  STRATEGY_LABELS,
-  isSkip,
-} from "./strategies";
+import { isSkip } from "./strategies";
+import { ALL_RULES, RULE_BY_KEY, RULES_UNIVERSE } from "@/lib/rules/all";
+import { formatEvidence } from "@/lib/rules/format";
+import { evidenceOf, loadStudyMap, runRuleStudies } from "@/lib/rules/store";
+import type { Evidence } from "@/lib/rules/types";
 
 /** Pas de nouveau signal (stratégie, symbole) sous N jours après une résolution. */
 const QUIET_DAYS_AFTER_RESOLUTION = 3;
@@ -52,6 +56,8 @@ export interface ScanSummary {
   resolved: string[];
   skips: string[];
   errors: string[];
+  /** Durée par phase en ms — pour repérer ce qui ralentit le scan. */
+  timings: Record<string, number>;
 }
 
 function dayOf(ms: number): string {
@@ -96,6 +102,18 @@ async function measureOpenSetups(
     );
 
     const data: Prisma.SetupUpdateInput = {};
+    // Plan ancré : une fois l'ouverture connue, on inscrit les niveaux RÉELS
+    // (entrée = ouverture, stop et objectif décalés d'autant). Le rejeu reste
+    // identique aux passages suivants (décalage nul) et les alertes de niveaux
+    // comme l'affichage portent sur les vrais prix.
+    if (activation && setup.entryMode === "next_open_anchored") {
+      const shift = activation.fill - Number(setup.entry);
+      if (Math.abs(shift) > 1e-9) {
+        data.entry = activation.fill.toFixed(6);
+        data.stop = (Number(setup.stop) + shift).toFixed(6);
+        data.target1 = (Number(setup.target1) + shift).toFixed(6);
+      }
+    }
     if (activation && setup.state === "SIGNALED" && !resolution) {
       data.state = "ACTIVE";
       data.activatedAt = new Date(activation.activatedAtMs);
@@ -125,8 +143,13 @@ async function measureOpenSetups(
 
 /** Re-tente les notifications jamais parties (crash/DB entre create et envoi). */
 async function retryPendingNotifications(summary: ScanSummary): Promise<void> {
+  // Seules les recommandations se notifient (les signaux d'observation restent silencieux).
   const pending = await prisma.setup.findMany({
-    where: { state: { in: ["SIGNALED", "ACTIVE"] }, notifiedAt: null },
+    where: {
+      state: { in: ["SIGNALED", "ACTIVE"] },
+      notifiedAt: null,
+      recommended: true,
+    },
   });
   for (const setup of pending) {
     try {
@@ -157,8 +180,10 @@ async function retryPendingNotifications(summary: ScanSummary): Promise<void> {
  */
 async function syncLevelAlerts(summary: ScanSummary): Promise<void> {
   const [open, channels, managed] = await Promise.all([
+    // Alertes de niveaux pour les RECOMMANDATIONS uniquement : les signaux
+    // d'observation ne doivent rien envoyer.
     prisma.setup.findMany({
-      where: { state: { in: ["SIGNALED", "ACTIVE"] } },
+      where: { state: { in: ["SIGNALED", "ACTIVE"] }, recommended: true },
     }),
     prisma.notificationChannel.findMany({
       where: { enabled: true },
@@ -253,35 +278,33 @@ async function notifyUsers(text: string): Promise<void> {
   }
 }
 
-/** Message construit depuis la ligne en base (utilisable au retry). */
-function buildMessage(
-  setup: Pick<
-    Setup,
-    | "strategy"
-    | "symbol"
-    | "direction"
-    | "entry"
-    | "stop"
-    | "target1"
-    | "target2"
-    | "riskPct"
-    | "timeStopDays"
-    | "optionAdvice"
-  >
-): string {
-  const label = STRATEGY_LABELS[setup.strategy] ?? setup.strategy;
+function entryLine(setup: Setup): string {
   const entry = Number(setup.entry);
-  const stop = Number(setup.stop);
-  const r = Math.abs(entry - stop);
+  switch (setup.entryMode) {
+    case "level_cross":
+      return `Entrée au franchissement de ${entry} (valable ${setup.entryWindowDays} séances)`;
+    case "signal_close":
+      return `Entrée à la clôture (${entry})`;
+    case "next_open_anchored":
+      return `Entrée à l'ouverture de la prochaine séance (repère ${entry}, niveaux recalés sur l'ouverture réelle)`;
+    default:
+      return `Entrée à l'ouverture de la prochaine séance (repère ${entry})`;
+  }
+}
+
+/** Message d'une recommandation, construit depuis la ligne en base (utilisable au retry). */
+function buildMessage(setup: Setup): string {
+  const label = RULE_BY_KEY.get(setup.strategy)?.label ?? setup.strategy;
+  const action = setup.direction === "CALL" ? "Achat" : "Vente (ou achat de put)";
+  const evidence = setup.evidence as unknown as Evidence | null;
   const lines = [
-    `🎯 Setup ${label} — ${setup.symbol} ${setup.direction}`,
-    `Entrée ${entry} · Stop ${stop} · T1 ${Number(setup.target1)}` +
-      (setup.target2 !== null ? ` · T2 ${Number(setup.target2)}` : "") +
-      ` (R = ${r.toFixed(2)})`,
-    `Risque ${Number(setup.riskPct)} % · time-stop ${setup.timeStopDays} séances`,
+    `🎯 Recommandation — ${setup.symbol} · ${action}`,
+    label,
+    `${entryLine(setup)} · Stop ${Number(setup.stop)} · Objectif ${Number(setup.target1)}`,
+    `Risque ${Number(setup.riskPct)} % du capital · sortie au plus tard après ${setup.timeStopDays} séances`,
     setup.optionAdvice,
-    "⚠️ Signal papier, règles non validées par backtest — la perte max réelle d'une option achetée est 100 % de la prime.",
   ];
+  if (evidence) lines.push(formatEvidence(evidence));
   return lines.join("\n");
 }
 
@@ -295,28 +318,77 @@ export async function runSetupsScan(): Promise<ScanSummary> {
     resolved: [],
     skips: [],
     errors: [],
+    timings: {},
   };
+  const lap = (phase: string, since: number): number => {
+    const now = Date.now();
+    summary.timings[phase] = (summary.timings[phase] ?? 0) + (now - since);
+    return now;
+  };
+  let clock = Date.now();
   const today = dayOf(Date.now());
+
+  // --- Verdicts de l'étude historique : seules les règles VALIDÉES recommandent
+  let studies = await loadStudyMap();
+  if (studies.size === 0) {
+    // Première mise en service (ou table vidée) : on calcule l'étude tout de
+    // suite plutôt que d'attendre le nightly — sans elle, rien n'est recommandé.
+    try {
+      const run = await runRuleStudies();
+      summary.skips.push(
+        `étude des règles calculée à la volée (${run.rules} règles, ${run.validated.length} validée(s))`
+      );
+      for (const line of run.errors) summary.errors.push(`étude des règles: ${line}`);
+      studies = await loadStudyMap();
+    } catch (e) {
+      summary.errors.push(
+        `étude des règles impossible — aucun signal ne peut être recommandé (${e instanceof Error ? e.message : e})`
+      );
+    }
+  }
+  const validated = [...studies.values()].filter((st) => st.verdict === "VALIDEE");
+  // Un signal encore ouvert dont la règle vient d'être validée devient une
+  // recommandation (cas de la mise en service, ou d'une règle qui fait ses preuves).
+  for (const study of validated) {
+    const promoted = await prisma.setup.updateMany({
+      where: {
+        strategy: study.key,
+        recommended: false,
+        state: { in: ["SIGNALED", "ACTIVE"] },
+      },
+      data: {
+        recommended: true,
+        evidence: evidenceOf(study) as unknown as Prisma.InputJsonValue,
+      },
+    });
+    if (promoted.count > 0) {
+      summary.skips.push(`${study.key}: ${promoted.count} signal(s) ouvert(s) promu(s) en recommandation`);
+    }
+  }
+
+  clock = lap("etude", clock);
 
   // --- Données fraîches par symbole (fail-loud sur chaque manque)
   const barsBySymbol = new Map<string, Bar[]>();
-  for (const { symbol } of SETUPS_UNIVERSE) {
+  for (const { symbol } of RULES_UNIVERSE) {
     const bars = await fetchDailyBars(symbol);
     if (bars) barsBySymbol.set(symbol, bars);
     else summary.errors.push(`${symbol}: bougies Yahoo indisponibles`);
   }
+  clock = lap("bougies", clock);
 
   // --- 1. Mesure des setups ouverts (tourne aussi les jours fériés — elle ne
   // consomme que des bougies closes) + retry des notifications perdues
   await measureOpenSetups(barsBySymbol, summary);
   await retryPendingNotifications(summary);
+  clock = lap("mesure", clock);
 
   // --- 2. Évaluation des stratégies
   const quietCutoff = new Date(
     Date.now() - QUIET_DAYS_AFTER_RESOLUTION * 24 * 60 * 60 * 1000
   );
 
-  for (const { symbol, etf } of SETUPS_UNIVERSE) {
+  for (const { symbol, etf } of RULES_UNIVERSE) {
     const bars = barsBySymbol.get(symbol);
     if (!bars) continue; // déjà journalisé
 
@@ -330,20 +402,24 @@ export async function runSetupsScan(): Promise<ScanSummary> {
       continue;
     }
 
+    clock = Date.now();
     const quote = await fetchQuote({ kind: "STK", symbol });
+    clock = lap("cotations", clock);
     if (!quote) {
       summary.errors.push(`${symbol}: cours live indisponible`);
       continue;
     }
-    // Analyse options : SPY/QQQ seulement (fetch Yahoo fragile, cache 30 min)
+    // Analyse options : ETF seulement (fetch Yahoo fragile, cache 30 min)
     const options = etf ? await getOptionsAnalysis(symbol) : null;
     // IV rank depuis l'historique nightly — null tant que < 60 séances
     const ivRank = etf ? (await ivRankFor(symbol))?.rank ?? null : null;
+    clock = lap("options", clock);
     const earnings = etf
       ? { known: true, date: null }
       : await getNextEarnings(symbol);
+    clock = lap("resultats", clock);
 
-    for (const { key, fn } of STRATEGIES) {
+    for (const { key, fn } of ALL_RULES) {
       const result = fn({ symbol, etf, bars, live: quote.last, options, ivRank, earnings });
       if (result === null) continue;
       if (isSkip(result)) {
@@ -395,6 +471,8 @@ export async function runSetupsScan(): Promise<ScanSummary> {
       });
       if (existing) continue;
 
+      const study = studies.get(key);
+      const recommended = study?.verdict === "VALIDEE";
       let created: Setup;
       try {
         created = await prisma.setup.create({
@@ -417,6 +495,10 @@ export async function runSetupsScan(): Promise<ScanSummary> {
             atrAtSignal: result.atrAtSignal.toFixed(6),
             context: result.context as Prisma.InputJsonValue,
             signalDay: today,
+            recommended,
+            evidence: study
+              ? (evidenceOf(study) as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
           },
         });
       } catch (e) {
@@ -435,7 +517,9 @@ export async function runSetupsScan(): Promise<ScanSummary> {
         continue;
       }
 
-      summary.created.push(`${symbol} ${key} ${result.direction}`);
+      summary.created.push(
+        `${symbol} ${key} ${result.direction}${recommended ? " · RECOMMANDATION" : " · observation"}`
+      );
       // Issues multi-horizons unifiées (labo) — complément du suivi stop/target
       // en R ; un échec ici ne doit pas bloquer la notification.
       try {
@@ -455,7 +539,7 @@ export async function runSetupsScan(): Promise<ScanSummary> {
                     level: result.entry,
                     windowDays: result.entryWindowDays,
                   }
-                : { kind: result.entryMode },
+                : { kind: result.entryMode === "signal_close" ? "signal_close" : "next_open" },
             costBps: DEFAULT_COST_BPS,
             context: {
               entry: result.entry,
@@ -471,6 +555,7 @@ export async function runSetupsScan(): Promise<ScanSummary> {
           `${symbol} ${key}: issues multi-horizons non enregistrées (${e instanceof Error ? e.message : e})`
         );
       }
+      if (!recommended) continue; // observation : enregistré et suivi, jamais notifié
       try {
         await notifyUsers(buildMessage(created));
         await prisma.setup.update({
@@ -484,9 +569,11 @@ export async function runSetupsScan(): Promise<ScanSummary> {
         );
       }
     }
+    clock = lap("regles", clock);
   }
 
   // --- 3. Alertes de niveaux temps réel sur les setups ouverts
+  clock = Date.now();
   try {
     await syncLevelAlerts(summary);
   } catch (e) {
@@ -494,6 +581,7 @@ export async function runSetupsScan(): Promise<ScanSummary> {
       `synchronisation des alertes de niveaux échouée (${e instanceof Error ? e.message : e})`
     );
   }
+  lap("alertes", clock);
 
   // Fail-loud : les manques se voient dans les logs serveur ET la réponse cron
   for (const line of [...summary.skips, ...summary.errors]) {

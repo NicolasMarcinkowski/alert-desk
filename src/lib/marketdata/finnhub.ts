@@ -40,8 +40,10 @@ export class FinnhubProvider implements MarketDataProvider {
 
   private async rest(path: string): Promise<Record<string, unknown> | null> {
     await this.limiter.acquire();
+    // Délai d'attente : une connexion pendante ne doit pas figer l'appelant.
     const res = await fetch(`${REST_BASE}${path}&token=${this.apiKey}`, {
       cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;
     return res.json();

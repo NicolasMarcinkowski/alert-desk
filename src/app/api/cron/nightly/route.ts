@@ -5,6 +5,7 @@ import { SETUPS_UNIVERSE } from "@/lib/setups/strategies";
 import { resolvePendingOutcomes } from "@/lib/outcomes/repository";
 import { pruneIntradayBars } from "@/lib/marketdata/intraday-store";
 import { JOBS, withHeartbeat } from "@/lib/ops/heartbeat";
+import { runRuleStudies, type StudyRunSummary } from "@/lib/rules/store";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 
 export const maxDuration = 300;
@@ -31,6 +32,8 @@ export async function GET(request: Request) {
     issuesEnAttente: p.outcomes.stillPending,
     erreursIssues: p.outcomes.errors.length,
     bougiesPurgees: p.purged.intradayBars,
+    reglesEtudiees: p.rules.rules,
+    reglesValidees: p.rules.validated.length,
   }));
   return Response.json(payload);
 }
@@ -69,6 +72,24 @@ async function runNightly() {
   for (const line of outcomes.errors) console.warn(`[nightly] issues: ${line}`);
   const intradayPurged = await pruneIntradayBars();
 
+  // Étude historique des règles : verdicts et classement à jour chaque matin.
+  // Un échec ici ne doit pas faire échouer le nightly (verdicts précédents gardés).
+  let rules: StudyRunSummary;
+  try {
+    rules = await runRuleStudies();
+  } catch (e) {
+    rules = {
+      rules: 0,
+      symbols: 0,
+      bars: 0,
+      validated: [],
+      observation: [],
+      durationMs: 0,
+      errors: [e instanceof Error ? e.message : String(e)],
+    };
+  }
+  for (const line of rules.errors) console.warn(`[nightly] étude des règles: ${line}`);
+
   return {
     results,
     purged: {
@@ -78,5 +99,6 @@ async function runNightly() {
     },
     optionsSnapshots,
     outcomes,
+    rules,
   };
 }

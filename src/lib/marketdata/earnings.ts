@@ -79,7 +79,10 @@ async function fetchNextEarnings(symbol: string): Promise<EarningsInfo> {
     const url =
       `${REST_BASE}/calendar/earnings?from=${from}&to=${to}` +
       `&symbol=${encodeURIComponent(symbol)}&token=${apiKey}`;
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
     if (!res.ok) return { known: false, date: null };
 
     const data = (await res.json()) as {
