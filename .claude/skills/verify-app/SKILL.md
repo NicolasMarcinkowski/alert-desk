@@ -57,6 +57,19 @@ Sur build prod avec le radar coupé : `yarn build && RADAR_DISABLED=1 npx next s
 
 Si Yahoo renvoie « source indisponible » partout : sonder l'identité avant de soupçonner l'IP (`node` + `fetch` avec et sans `User-Agent`), le quota est par IP **et** par User-Agent.
 
+## Recommandations (après toute évolution de lib/rules, lib/setups ou du scanner)
+
+| # | Action | Attendu |
+|---|--------|---------|
+| R1 | Contrôles purs : `check-rules-study.ts`, `check-replay.ts`, `node --experimental-strip-types test/check-candles.mjs` | tout passe |
+| R2 | `POST /api/admin/rules-study` sans token, puis avec | 401, puis `summary.rules = 21`, `summary.errors = []`, un classement ; ~15 s |
+| R3 | `GET /api/cron/setups?force=true` | `timings` par phase (≈ 70 s à froid, dont 60 d'attente sur le calendrier des résultats ; < 10 s ensuite) ; chaque signal créé porte « RECOMMANDATION » ou « observation » |
+| R4 | psql `setups` | `recommended = true` uniquement pour les règles au verdict VALIDEE, avec `evidence` ; les autres ont `notified_at` nul |
+| R5 | `delete from app.rule_studies` (dev) puis re-scan forcé | l'étude est recalculée à la volée, la table est de nouveau pleine |
+| R6 | `/`, `/setups`, `/classement` sans session | 307 vers /login |
+
+Ne JAMAIS ajuster un seuil, un plan ou `STUDY_PROTOCOL` pour faire passer une règle : invariant 9.
+
 ## Après
 
 - Supprime toute route `tmp-*` créée pour le test, kill les serveurs que TU as lancés.
