@@ -58,6 +58,13 @@ export interface StrategyInput {
   ivRank: number | null;
   /** Calendrier earnings, contrat fail-closed (known=false bloque les single names). */
   earnings: EarningsInfo;
+  /**
+   * Instant de l'évaluation (epoch ms) — défaut : maintenant. Sert UNIQUEMENT à
+   * identifier la bougie du jour ; injecté par le rejeu historique
+   * (`lib/rules/study.ts`) pour évaluer la règle telle qu'elle l'aurait été ce
+   * jour-là. Aucun seuil n'en dépend.
+   */
+  now?: number;
 }
 
 export type SetupDirectionValue = "CALL" | "PUT";
@@ -136,13 +143,13 @@ export { isSkip };
  * `null` = filtre passé ; sinon la raison du blocage.
  * 10 séances ≈ 14 jours calendaires (approximation documentée du playbook).
  */
-function earningsBlock(input: StrategyInput, calendarDays = 14): string | null {
+export function earningsBlock(input: StrategyInput, calendarDays = 14): string | null {
   if (input.etf) return null;
   if (!input.earnings.known) {
     return "earnings inconnus (API indisponible) — fail-closed";
   }
   if (input.earnings.date) {
-    const limit = new Date(Date.now() + calendarDays * 24 * 60 * 60 * 1000)
+    const limit = new Date((input.now ?? Date.now()) + calendarDays * 24 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
     if (input.earnings.date <= limit) {
@@ -170,7 +177,7 @@ function ivThreshold(symbol: string): number {
  * Recommandation sec vs spread — IV rank en priorité (calibré sur l'année du
  * ticker), seuils d'IV absolus provisoires en secours.
  */
-function structureAdvice(input: StrategyInput, forceSpread: boolean): string {
+export function structureAdvice(input: StrategyInput, forceSpread: boolean): string {
   if (forceSpread) return "debit spread (obligatoire pour ce setup)";
   const iv = input.options?.atmIv ?? null;
   const pct = iv !== null ? Math.round(iv * 100) : null;
@@ -189,7 +196,7 @@ function structureAdvice(input: StrategyInput, forceSpread: boolean): string {
 }
 
 /** Arrondi présentable des niveaux (2 décimales suffisent sur cet univers). */
-function lvl(x: number): number {
+export function lvl(x: number): number {
   return Math.round(x * 100) / 100;
 }
 
@@ -207,8 +214,8 @@ interface CommonSeries {
 
 /** Séries et indicateurs communs — `null` si l'historique est insuffisant. */
 function commonSeries(input: StrategyInput): CommonSeries | null {
-  const closes = closesWithLive(input.bars, input.live);
-  const completed = completedBars(input.bars);
+  const closes = closesWithLive(input.bars, input.live, input.now);
+  const completed = completedBars(input.bars, input.now);
   const cHighs = completed.map((b) => b.h);
   const cLows = completed.map((b) => b.l);
   const cCloses = completed.map((b) => b.c);
@@ -338,7 +345,7 @@ export const donchian55: StrategyFn = (input) => {
   // R4 — participation : volume du jour vs moyenne 20 j (bougies FRAÎCHES
   // requises — le scanner tourne dans les 20 dernières minutes de séance)
   const todayBar = input.bars[input.bars.length - 1];
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayUtc = new Date(input.now ?? Date.now()).toISOString().slice(0, 10);
   if (new Date(todayBar.t).toISOString().slice(0, 10) !== todayUtc) {
     // Fail-loud : sans la bougie du jour, le filtre volume est invérifiable —
     // ne jamais le considérer passé en silence.
@@ -542,7 +549,7 @@ export const fadeSequence: StrategyFn = (input) => {
   // la règle « un seul signal par séquence » (pas de re-signal après un stop
   // tant qu'une clôture opposée n'a pas cassé le streak).
   const days = input.bars.map((b) => new Date(b.t).toISOString().slice(0, 10));
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayUtc = new Date(input.now ?? Date.now()).toISOString().slice(0, 10);
   if (days.length === 0 || days[days.length - 1] !== todayUtc) days.push(todayUtc);
   const streakStartDay = days[closes.length - Math.abs(st)] ?? todayUtc;
 

@@ -323,6 +323,11 @@ model Setup {
   outcomeR        Decimal?       @map("outcome_r") @db.Decimal(10, 4)
   /// Détail de résolution : stop, target1, time_stop, gap_cancel, entry_window
   resolution      String?
+  /// true = la règle était VALIDÉE par l'étude historique au moment du signal :
+  /// c'est une recommandation (notifiée, mise en avant). false = observation.
+  recommended     Boolean        @default(false)
+  /// Preuve figée au signal (rang, effectif, espérance, avantage) — audit
+  evidence        Json?
 
   @@unique([strategy, symbol, signalDay])
   @@index([state])
@@ -990,5 +995,17 @@ model JobHeartbeat {
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
   @@map("job_heartbeats")
+  @@schema("app")
+}
+
+/// Étude historique d'une règle (lot 3, déc. 2026) : dix ans de bougies
+/// journalières, verdict figé d'avance. Une ligne par règle, recalculée en
+/// entier à chaque passage (payload = `RuleStudy` de lib/rules/types.ts).
+model RuleStudyRecord {
+  key        String   @id
+  computedAt DateTime @map("computed_at")
+  payload    Json
+
+  @@map("rule_studies")
   @@schema("app")
 }
