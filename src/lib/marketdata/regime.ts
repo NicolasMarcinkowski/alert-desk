@@ -13,6 +13,7 @@
 
 import { realizedVol, sma } from "@/lib/indicators";
 import type { Bar } from "./bars";
+import { nyDay } from "./ny-time";
 
 export type Regime =
   | "BULL_LOW_VOL"
@@ -25,15 +26,8 @@ export const REGIME_TREND_PERIOD = 200;
 export const REGIME_VOL_PERIOD = 20;
 export const REGIME_HIGH_VOL = 0.2;
 
-const NY_DAY = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/New_York",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 export function classifyRegime(spyDaily: Bar[], asOf: number): Regime {
-  const day = NY_DAY.format(asOf);
+  const day = nyDay(asOf);
   const closes = spyDaily
     .filter((b) => new Date(b.t).toISOString().slice(0, 10) < day)
     .map((b) => b.c);

@@ -7,18 +7,25 @@
  *    journalières = séances closes (la bougie du jour NY courant est ignorée) ;
  *  - horizons intraday (15m, 1h) : sortie à la clôture de la bougie qui se
  *    termine à entrée + H, MÊME séance NY obligatoire (sinon INSUFFICIENT_DATA) ;
- *  - "close" : clôture de la dernière bougie de la séance d'entrée, mesurée
- *    seulement une fois la séance passée (jour NY suivant) ;
- *  - 1d / 5d / 20d : clôture de la N-ième séance après la séance de référence
- *    (celle qui contient l'entrée) ; pour signal_close la séance de référence
- *    est celle du signal, et le chemin démarre à la séance suivante ;
- *  - un trou dans le chemin = INSUFFICIENT_DATA (jamais extrapolé) ; données
- *    pas encore attendues = PENDING (délai de grâce de 2 jours) ;
+ *  - "close" : clôture de la DERNIÈRE bougie de la séance d'entrée (fin à 16:00
+ *    ou 13:00 NY — un flux tronqué n'est jamais pris pour une clôture), mesurée
+ *    une fois la séance passée ;
+ *  - 1d / 5d / 20d : clôture de la N-ième séance après la séance d'entrée ;
+ *  - chemin des excursions = bougies 5 min de l'entrée à la fin de la séance
+ *    d'entrée, PUIS bougies journalières des séances suivantes. Jamais la
+ *    bougie journalière de la séance d'entrée : elle contient des extrêmes
+ *    antérieurs à l'entrée. Si ce reste de séance est incomplet en 5 min, le
+ *    rendement reste mesuré mais MFE/MAE valent null ;
+ *  - un trou dans le chemin intraday = INSUFFICIENT_DATA (jamais extrapolé) ;
+ *    données pas encore attendues = PENDING (délai de grâce de 2 jours) ;
  *  - rendement = direction × (sortie / entrée − 1) × 100, net = brut − coûts ;
- *    MFE/MAE sur les extrêmes du chemin, bornées à 0.
+ *    MFE/MAE bornées à 0 ;
+ *  - référence (SPY) : rendement brut non signé sur les MÊMES instants
+ *    d'entrée et de sortie, null si une bougie de référence manque.
  */
 
 import type { Bar } from "@/lib/marketdata/bars";
+import { nyDay, nyMinute, SESSION_END_MINUTES } from "@/lib/marketdata/ny-time";
 import type {
   OutcomeHorizon,
   OutcomeMeasure,
@@ -26,20 +33,12 @@ import type {
   SignalInput,
 } from "./types";
 
+export { nyDay };
+
 export const STEP_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const PENDING_GRACE_MS = 2 * DAY_MS;
 
-const NY_DAY = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/New_York",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-/** Jour de bourse (New York) au format yyyy-mm-dd. */
-export function nyDay(ms: number): string {
-  return NY_DAY.format(ms);
-}
 /** Jour UTC — les bougies journalières Yahoo ouvrent le jour NY, donc égal à nyDay(t). */
 function utcDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -63,6 +62,8 @@ export interface MeasureInput {
   /** Bougies journalières, triées par t croissant (la séance NY courante est ignorée). */
   daily: Bar[];
   now: number;
+  /** Référence de marché (SPY) : mêmes formats que `intraday` / `daily`. */
+  benchmark?: { intraday: Bar[]; daily: Bar[] };
 }
 
 interface Entry {
@@ -70,6 +71,18 @@ interface Entry {
   price: number;
   /** t de la première bougie 5 min du chemin (excursions). */
   pathStart: number;
+}
+
+// Index t → bougie, mémoïsé par tableau : la résolution mesure des centaines
+// de signaux sur la même série.
+const INDEX = new WeakMap<Bar[], Map<number, Bar>>();
+function indexByT(bars: Bar[]): Map<number, Bar> {
+  let map = INDEX.get(bars);
+  if (!map) {
+    map = new Map(bars.map((b) => [b.t, b]));
+    INDEX.set(bars, map);
+  }
+  return map;
 }
 
 function empty(
@@ -89,6 +102,7 @@ function empty(
     netReturnPct: null,
     mfePct: null,
     maePct: null,
+    benchmarkReturnPct: null,
     detail,
   };
 }
@@ -150,23 +164,74 @@ export function resolveEntry(
     : { status: "PENDING", detail: "fenêtre de franchissement en cours" };
 }
 
+/**
+ * Bougies 5 min de `pathStart` à la fin de la séance — ou null si ce reste de
+ * séance est incomplet (trou, ou flux arrêté avant 16:00 / 13:00 NY). Tableau
+ * vide = entrée exactement à la clôture : rien ne reste, et c'est complet.
+ */
+export function sessionRemainder(
+  intraday: Bar[],
+  pathStart: number,
+  session: string
+): Bar[] | null {
+  const bars = intraday.filter(
+    (b) => b.t >= pathStart && nyDay(b.t) === session
+  );
+  if (!bars.length) {
+    return SESSION_END_MINUTES.has(nyMinute(pathStart)) ? [] : null;
+  }
+  const last = bars[bars.length - 1];
+  const contiguous =
+    bars[0].t === pathStart &&
+    bars.length === (last.t - pathStart) / STEP_MS + 1;
+  if (!contiguous || !SESSION_END_MINUTES.has(nyMinute(last.t + STEP_MS))) {
+    return null;
+  }
+  return bars;
+}
+
 function excursions(
   bars: Bar[],
   entryPrice: number,
   direction: number
 ): { mfePct: number; maePct: number } {
+  if (!bars.length) return { mfePct: 0, maePct: 0 };
   let hi = -Infinity;
   let lo = Infinity;
   for (const b of bars) {
     if (b.h > hi) hi = b.h;
     if (b.l < lo) lo = b.l;
   }
-  if (!bars.length) return { mfePct: 0, maePct: 0 };
   const up = (hi / entryPrice - 1) * 100;
   const down = (1 - lo / entryPrice) * 100;
   return direction > 0
     ? { mfePct: Math.max(0, up), maePct: Math.max(0, down) }
     : { mfePct: Math.max(0, down), maePct: Math.max(0, up) };
+}
+
+/**
+ * Rendement brut de la référence sur les mêmes instants. Entrée : ouverture de
+ * la bougie de référence qui commence à `entry.at`, à défaut clôture de celle
+ * qui s'y termine (entrée à la clôture). Sortie : clôture de la même bougie
+ * 5 min (`exit.barT`) ou de la même séance journalière (`exit.day`).
+ */
+function benchmarkReturn(
+  benchmark: MeasureInput["benchmark"],
+  entry: Entry,
+  exit: { barT: number } | { day: string }
+): number | null {
+  if (!benchmark) return null;
+  const byT = indexByT(benchmark.intraday);
+  const opening = byT.get(entry.at);
+  const closing = byT.get(entry.at - STEP_MS);
+  const entryPrice = opening ? opening.o : closing ? closing.c : null;
+  if (entryPrice === null || !(entryPrice > 0)) return null;
+  const exitBar =
+    "barT" in exit
+      ? byT.get(exit.barT)
+      : benchmark.daily.find((b) => utcDay(b.t) === exit.day);
+  if (!exitBar || !(exitBar.c > 0)) return null;
+  return (exitBar.c / entryPrice - 1) * 100;
 }
 
 function finish(
@@ -175,10 +240,12 @@ function finish(
   entry: Entry,
   exitAt: number,
   exitPrice: number,
-  path: Bar[]
+  /** null = chemin incomplet → excursions inconnues, rendement mesuré quand même. */
+  path: Bar[] | null,
+  benchmarkReturnPct: number | null
 ): OutcomeMeasure {
   const gross = signal.direction * (exitPrice / entry.price - 1) * 100;
-  const { mfePct, maePct } = excursions(path, entry.price, signal.direction);
+  const ex = path ? excursions(path, entry.price, signal.direction) : null;
   return {
     horizon,
     status: "RESOLVED",
@@ -188,18 +255,21 @@ function finish(
     exitPrice,
     grossReturnPct: gross,
     netReturnPct: gross - signal.costBps / 100,
-    mfePct,
-    maePct,
-    detail: null,
+    mfePct: ex?.mfePct ?? null,
+    maePct: ex?.maePct ?? null,
+    benchmarkReturnPct,
+    detail: path
+      ? null
+      : "excursions indisponibles : séance d'entrée incomplète en 5 min",
   };
 }
 
 export function measureOutcome(input: MeasureInput): OutcomeMeasure {
-  const { signal, horizon, intraday, now } = input;
+  const { signal, horizon, intraday, now, benchmark } = input;
   const resolved = resolveEntry(signal, intraday, now);
   if (!("entry" in resolved)) return empty(horizon, resolved.status, resolved.detail);
   const { entry } = resolved;
-  const byT = new Map(intraday.map((b) => [b.t, b]));
+  const byT = indexByT(intraday);
   const session = nyDay(entry.at);
 
   // --- Horizons intraday : même séance, chemin contigu
@@ -221,24 +291,29 @@ export function measureOutcome(input: MeasureInput): OutcomeMeasure {
       path.push(b);
     }
     const exitBar = byT.get(exitBarT)!;
-    return finish(horizon, signal, entry, exitAt, exitBar.c, path);
+    return finish(
+      horizon, signal, entry, exitAt, exitBar.c, path,
+      benchmarkReturn(benchmark, entry, { barT: exitBarT })
+    );
   }
 
   // --- Clôture de la séance d'entrée
   if (horizon === "close") {
     if (nyDay(now) <= session) return empty(horizon, "PENDING", "séance en cours", entry);
-    const candidates = intraday.filter(
-      (b) => b.t >= entry.pathStart && nyDay(b.t) === session
+    const remainder = sessionRemainder(intraday, entry.pathStart, session);
+    if (remainder === null) {
+      return now - entry.at > PENDING_GRACE_MS
+        ? empty(horizon, "INSUFFICIENT_DATA", "séance d'entrée incomplète en 5 min", entry)
+        : empty(horizon, "PENDING", "fin de séance pas encore disponible", entry);
+    }
+    if (!remainder.length) {
+      return empty(horizon, "INSUFFICIENT_DATA", "entrée à la clôture : horizon nul", entry);
+    }
+    const last = remainder[remainder.length - 1];
+    return finish(
+      horizon, signal, entry, last.t + STEP_MS, last.c, remainder,
+      benchmarkReturn(benchmark, entry, { barT: last.t })
     );
-    if (!candidates.length) {
-      return empty(horizon, "INSUFFICIENT_DATA", "aucune bougie après l'entrée dans la séance", entry);
-    }
-    const last = candidates[candidates.length - 1];
-    const expected = (last.t - entry.pathStart) / STEP_MS + 1;
-    if (candidates.length !== expected) {
-      return empty(horizon, "INSUFFICIENT_DATA", "trou dans la séance", entry);
-    }
-    return finish(horizon, signal, entry, last.t + STEP_MS, last.c, candidates);
   }
 
   // --- Horizons en séances (bougies journalières)
@@ -251,10 +326,9 @@ export function measureOutcome(input: MeasureInput): OutcomeMeasure {
     now > deadline
       ? empty(horizon, "INSUFFICIENT_DATA", why, entry)
       : empty(horizon, "PENDING", why, entry);
-  if (idx === -1) return notYet("séance de référence absente des bougies journalières");
+  if (idx === -1) return notYet("séance d'entrée absente des bougies journalières");
   const exitIdx = idx + n;
   if (exitIdx >= daily.length) return notYet("séance de sortie pas encore close");
-  const startIdx = signal.entry.kind === "signal_close" ? idx + 1 : idx;
   for (let i = idx + 1; i <= exitIdx; i++) {
     // Deux séances consécutives ne peuvent pas être espacées de plus de 4 jours
     // (week-end + férié) : au-delà, il manque une bougie.
@@ -263,5 +337,13 @@ export function measureOutcome(input: MeasureInput): OutcomeMeasure {
     }
   }
   const exitBar = daily[exitIdx];
-  return finish(horizon, signal, entry, exitBar.t, exitBar.c, daily.slice(startIdx, exitIdx + 1));
+  const remainder = sessionRemainder(intraday, entry.pathStart, session);
+  const path =
+    remainder === null
+      ? null
+      : [...remainder, ...daily.slice(idx + 1, exitIdx + 1)];
+  return finish(
+    horizon, signal, entry, exitBar.t, exitBar.c, path,
+    benchmarkReturn(benchmark, entry, { day: utcDay(exitBar.t) })
+  );
 }

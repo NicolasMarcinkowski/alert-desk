@@ -21,6 +21,13 @@ export type OutcomeHorizon = (typeof HORIZONS)[number];
 export type OutcomeSourceKey = "RADAR" | "SETUPS";
 
 /**
+ * LIVE = signal observé en production ; BACKFILL = signal rejoué a posteriori
+ * sur les bougies persistées. Même mesure, mais JAMAIS mélangés par défaut :
+ * un rejeu est un test dans l'échantillon, pas une observation.
+ */
+export type OutcomeOriginKey = "LIVE" | "BACKFILL";
+
+/**
  * Règle d'entrée — la seule chose propre à chaque moteur.
  *  - signal_close : clôture de la dernière bougie 5 min terminée AVANT `detectedAt` ;
  *  - next_open    : ouverture de la première bougie 5 min dont t ≥ `detectedAt` ;
@@ -71,6 +78,12 @@ export interface OutcomeMeasure {
   mfePct: number | null;
   /** Excursion défavorable maximale (≥ 0) sur le chemin entrée → sortie */
   maePct: number | null;
+  /**
+   * Rendement brut NON signé de la référence (SPY) sur le même intervalle.
+   * Excès du signal = grossReturnPct − direction × benchmarkReturnPct.
+   * null si la référence n'est pas fournie ou incomplète.
+   */
+  benchmarkReturnPct: number | null;
   /** Raison lisible (trou de données, hors séance, niveau jamais franchi…) */
   detail: string | null;
 }

@@ -1,6 +1,7 @@
 /* Contrôle numérique de measureOutcome (mesure unifiée des issues, lot 1 labo)
  * et de classifyRegime. Valeurs calculées à la main. */
-import { measureOutcome, nyDay } from "../../src/lib/outcomes/measure.ts";
+import { measureOutcome, nyDay, sessionRemainder } from "../../src/lib/outcomes/measure.ts";
+import { nyMinute } from "../../src/lib/marketdata/ny-time.ts";
 import { classifyRegime } from "../../src/lib/marketdata/regime.ts";
 import type { SignalInput } from "../../src/lib/outcomes/types.ts";
 
@@ -23,6 +24,9 @@ const DAY = 86_400_000;
 // Lundi 2 mars 2026 : ouverture US 9:30 ET = 14:30 UTC (heure d'hiver)
 const OPEN = Date.UTC(2026, 2, 2, 14, 30);
 check("nyDay ouverture", nyDay(OPEN), "2026-03-02");
+check("nyMinute ouverture / clôture", [nyMinute(OPEN), nyMinute(OPEN + 78 * 5 * 60_000)], [570, 960]);
+// Heure d'été : lundi 9 mars 2026, l'ouverture passe à 13:30 UTC
+check("nyMinute DST", nyMinute(Date.UTC(2026, 2, 9, 13, 30)), 570);
 
 /** Séance régulière synthétique : 78 bougies, prix = 100 + i/10. */
 function session(dayOffset: number, base = 100) {
@@ -125,22 +129,89 @@ const later = OPEN + 10 * DAY;
   check("close séance en cours → PENDING", pending.status, "PENDING");
 }
 
-// --- 1d next_open : séance de référence = jour 0, sortie = clôture jour 1 (117.8)
-// ; chemin = jours 0..1 → MFE = (118/100.4 − 1)×100
+// --- 1d next_open : séance d'entrée = jour 0, sortie = clôture jour 1 (117.8).
+// Chemin = bougies 5 min du jour 0 DEPUIS l'entrée (i=4..77) + bougie
+// journalière du jour 1. MFE = (118/100.4 − 1)×100 (haut du jour 1).
+// MAE = (1 − 100.2/100.4)×100 : bas de la bougie d'entrée (100.4 − 0.2), et NON
+// le bas journalier du jour 0 (99.8), antérieur à l'entrée.
 {
   const m = measureOutcome({ signal: base, horizon: "1d", intraday, daily, now: later });
   check("1d next_open sortie", [m.exitAt, m.exitPrice], [OPEN + DAY, 117.8]);
   check("1d next_open MFE", near(m.mfePct, (118 / 100.4 - 1) * 100), true);
+  check("1d next_open MAE hors extrêmes pré-entrée", near(m.maePct, (1 - 100.2 / 100.4) * 100), true);
 }
-// --- 1d signal_close : référence = jour 0 (entrée à sa clôture 100.3), sortie
-// jour 1 ; chemin = jour 1 seul → MAE = (1 − 109.8/100.3) < 0 → borné à 0
+// --- 1d avec séance d'entrée incomplète en 5 min (flux coupé à i=60) : le
+// rendement reste mesuré, les excursions sont inconnues (null), jamais devinées
+{
+  const cut = intraday.filter((b) => b.t < OPEN + 60 * STEP || b.t >= OPEN + DAY);
+  const m = measureOutcome({ signal: base, horizon: "1d", intraday: cut, daily, now: later });
+  check("1d séance tronquée : mesuré", [m.status, m.exitPrice], ["RESOLVED", 117.8]);
+  check("1d séance tronquée : excursions null", [m.mfePct, m.maePct], [null, null]);
+  // … et l'horizon "close" refuse de prendre 15:30 pour une clôture
+  const c = measureOutcome({ signal: base, horizon: "close", intraday: cut, daily, now: later });
+  check("close sur flux tronqué → INSUFFICIENT_DATA", c.status, "INSUFFICIENT_DATA");
+}
+// --- sessionRemainder : entrée à la clôture → tableau vide (complet) ; milieu
+// de séance sans bougies → null
+{
+  check("reste de séance à la clôture", sessionRemainder(intraday, OPEN + 78 * STEP, "2026-03-02"), []);
+  check("reste de séance absent", sessionRemainder([], OPEN + 10 * STEP, "2026-03-02"), null);
+}
+// --- 1d signal_close : entrée à 14:45 (clôture de i=2, 100.3), sortie jour 1.
+// Chemin = reste du jour 0 (i=3..77) + jour 1 → MAE = bas de i=3 (100.3 − 0.2)
 {
   const m = measureOutcome({
     signal: { ...base, entry: { kind: "signal_close" } },
     horizon: "1d", intraday, daily, now: later,
   });
   check("1d signal_close sortie", m.exitPrice, 117.8);
-  check("1d signal_close MAE bornée", m.maePct, 0);
+  check("1d signal_close MAE", near(m.maePct, (1 - 100.1 / 100.3) * 100), true);
+}
+// --- Entrée exactement à la clôture (détection après 16:00, signal_close) :
+// rien ne reste de la séance, chemin = jour 1 seul → MAE = (1 − 109.8/107.8) < 0 → 0
+{
+  const m = measureOutcome({
+    signal: { ...base, detectedAt: OPEN + 78 * STEP + 60_000, entry: { kind: "signal_close" } },
+    horizon: "1d", intraday, daily, now: later,
+  });
+  check("1d entrée à la clôture", [near(m.entryPrice, 107.8), m.exitPrice, m.maePct], [true, 117.8, 0]);
+  const c = measureOutcome({
+    signal: { ...base, detectedAt: OPEN + 78 * STEP + 60_000, entry: { kind: "signal_close" } },
+    horizon: "close", intraday, daily, now: later,
+  });
+  check("close avec entrée à la clôture → horizon nul", c.status, "INSUFFICIENT_DATA");
+}
+
+// --- Référence de marché : SPY synthétique = mêmes instants, prix 400 + i/5.
+// 15m next_open : entrée ouverture de i=4 (400.8), sortie clôture de i=6
+// (401.2 + 0.1 = 401.3) → (401.3/400.8 − 1)×100. Non signé : identique pour un PUT.
+{
+  const spy = intraday.map((b, k) => {
+    const i = k % 78;
+    const p = 400 + i / 5 + (k >= 78 ? 10 : 0);
+    return { t: b.t, o: p, h: p + 0.5, l: p - 0.5, c: p + 0.1, v: 1 };
+  });
+  const spyDaily = [
+    { t: OPEN, o: 400, h: 416, l: 399, c: 415.5, v: 1 },
+    { t: OPEN + DAY, o: 410, h: 426, l: 409, c: 425.5, v: 1 },
+  ];
+  const benchmark = { intraday: spy, daily: spyDaily };
+  const m = measureOutcome({ signal: base, horizon: "15m", intraday, daily, now: later, benchmark });
+  check("référence 15m", near(m.benchmarkReturnPct, (401.3 / 400.8 - 1) * 100), true);
+  const put = measureOutcome({ signal: { ...base, direction: -1 }, horizon: "15m", intraday, daily, now: later, benchmark });
+  check("référence non signée", near(put.benchmarkReturnPct, (401.3 / 400.8 - 1) * 100), true);
+  // 1d : entrée 400.8, sortie = clôture journalière du jour 1 (425.5)
+  const d = measureOutcome({ signal: base, horizon: "1d", intraday, daily, now: later, benchmark });
+  check("référence 1d", near(d.benchmarkReturnPct, (425.5 / 400.8 - 1) * 100), true);
+  // signal_close : pas d'ouverture à 14:45 ? si (i=3 commence à 14:45) → son ouverture 400.6
+  const sc = measureOutcome({ signal: { ...base, entry: { kind: "signal_close" } }, horizon: "15m", intraday, daily, now: later, benchmark });
+  check("référence signal_close", near(sc.benchmarkReturnPct, ((400 + 5 / 5 + 0.1) / 400.6 - 1) * 100), true);
+  // référence trouée à la sortie → null, l'issue reste mesurée
+  const holed = { intraday: spy.filter((b) => b.t !== OPEN + 6 * STEP), daily: spyDaily };
+  const h = measureOutcome({ signal: base, horizon: "15m", intraday, daily, now: later, benchmark: holed });
+  check("référence trouée → null", [h.status, h.benchmarkReturnPct], ["RESOLVED", null]);
+  const none = measureOutcome({ signal: base, horizon: "15m", intraday, daily, now: later });
+  check("sans référence → null", none.benchmarkReturnPct, null);
 }
 // --- 5d : pas assez de séances → PENDING avant délai, INSUFFICIENT après
 {

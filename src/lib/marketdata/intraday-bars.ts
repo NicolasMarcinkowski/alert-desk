@@ -6,7 +6,29 @@
  */
 
 import type { Bar } from "./bars";
+import {
+  nyMinute,
+  SESSION_CLOSE_MINUTE,
+  SESSION_OPEN_MINUTE,
+} from "./ny-time";
 import { fetchYahooChart, type ChartInterval } from "./yahoo-chart";
+
+const FIVE_MIN_MS = 5 * 60_000;
+
+/**
+ * Bougie 5 min digne d'être persistée (`intraday-store.ts`) : alignée sur
+ * 5 min, dans la séance régulière NY, valeurs finies et cohérentes
+ * (bas ≤ ouverture/clôture ≤ haut). PURE — la mesure des issues relit la table
+ * sans autre filtre, donc ce garde-fou est le seul.
+ */
+export function isStorableBar(b: Bar): boolean {
+  if (![b.t, b.o, b.h, b.l, b.c, b.v].every(Number.isFinite)) return false;
+  if (b.t % FIVE_MIN_MS !== 0) return false;
+  if (b.l <= 0 || b.v < 0) return false;
+  if (b.h < Math.max(b.o, b.c) || b.l > Math.min(b.o, b.c)) return false;
+  const m = nyMinute(b.t);
+  return m >= SESSION_OPEN_MINUTE && m < SESSION_CLOSE_MINUTE;
+}
 
 export type IntradayInterval = Exclude<ChartInterval, "1d">;
 

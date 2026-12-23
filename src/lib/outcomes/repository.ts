@@ -1,10 +1,12 @@
 /**
  * I/O des issues de signaux (table `signal_outcomes`) :
- *  - `registerSignal` : un moteur (radar ou setups) déclare un signal → une
- *    ligne PENDING par horizon, régime figé à la détection ; idempotent ;
+ *  - `registerSignal(s)` : un moteur (radar ou setups) déclare des signaux →
+ *    une ligne PENDING par horizon, régime figé à la détection ; idempotent ;
+ *    `origin` LIVE (observé) ou BACKFILL (rejoué sur l'historique persisté) ;
  *  - `resolvePendingOutcomes` : relit les PENDING, charge les bougies
- *    persistées + journalières et applique la mesure pure. Appelé par le cron
- *    nightly (et librement par le worker radar pour les horizons intraday).
+ *    persistées + journalières + la référence SPY, applique la mesure pure.
+ *    Appelé par le cron nightly (tout), par le worker radar (15m/1h) et par
+ *    le rejeu historique.
  */
 
 import { Prisma } from "@/generated/prisma";
@@ -18,12 +20,18 @@ import {
   EXECUTION_VERSION,
   HORIZONS,
   type EntryRule,
+  type OutcomeOriginKey,
   type SignalInput,
 } from "./types";
 
 const DAY_MS = 86_400_000;
 const DAILY_HORIZONS = new Set<string>(["1d", "5d", "20d"]);
 const SPY_CACHE_MAX_AGE_MS = 6 * 60 * 60_000;
+const INSERT_CHUNK = 1000;
+const UPDATE_CHUNK = 200;
+
+/** Référence de marché des issues (rendement sur le même intervalle). */
+export const BENCHMARK_SYMBOL = "SPY";
 
 /**
  * Bougies journalières SPY pour le régime, via le bar-cache (un fetch Yahoo
@@ -37,21 +45,31 @@ export async function spyDailyBars(): Promise<Bar[] | null> {
   return bars ?? getBars("SPY");
 }
 
+export interface RegisterOptions {
+  /** LIVE par défaut ; BACKFILL pour un rejeu historique. */
+  origin?: OutcomeOriginKey;
+}
+
 /**
- * Déclare un signal : crée les lignes PENDING manquantes (une par horizon).
- * `spyDaily` = bougies journalières SPY disponibles au moment du signal (null →
- * régime UNKNOWN, jamais deviné). Retourne le nombre de lignes créées.
+ * Déclare des signaux : crée les lignes PENDING manquantes (une par horizon).
+ * `spyDaily` = bougies journalières SPY (null → régime UNKNOWN, jamais deviné) ;
+ * le régime de chaque signal n'utilise que les clôtures antérieures à SA
+ * détection, donc la même série sert à tout un rejeu. Retourne le nombre de
+ * lignes créées (0 si tout existait déjà).
  */
-export async function registerSignal(
-  input: SignalInput,
-  spyDaily: Bar[] | null
+export async function registerSignals(
+  inputs: readonly SignalInput[],
+  spyDaily: Bar[] | null,
+  options: RegisterOptions = {}
 ): Promise<number> {
-  const regime = spyDaily ? classifyRegime(spyDaily, input.detectedAt) : "UNKNOWN";
-  const level = input.entry.kind === "level_cross" ? input.entry.level : null;
-  const windowDays = input.entry.kind === "level_cross" ? input.entry.windowDays : 0;
-  const result = await prisma.signalOutcome.createMany({
-    data: HORIZONS.map((horizon) => ({
+  const origin = options.origin ?? "LIVE";
+  const data = inputs.flatMap((input) => {
+    const regime = spyDaily ? classifyRegime(spyDaily, input.detectedAt) : "UNKNOWN";
+    const level = input.entry.kind === "level_cross" ? input.entry.level : null;
+    const windowDays = input.entry.kind === "level_cross" ? input.entry.windowDays : 0;
+    return HORIZONS.map((horizon) => ({
       source: input.source,
+      origin,
       signalId: input.signalId,
       symbol: input.symbol,
       strategyKey: input.strategyKey,
@@ -66,10 +84,25 @@ export async function registerSignal(
       entryWindowDays: windowDays,
       costBps: input.costBps.toFixed(4),
       context: input.context as Prisma.InputJsonValue,
-    })),
-    skipDuplicates: true,
+    }));
   });
-  return result.count;
+  let created = 0;
+  for (let i = 0; i < data.length; i += INSERT_CHUNK) {
+    const result = await prisma.signalOutcome.createMany({
+      data: data.slice(i, i + INSERT_CHUNK),
+      skipDuplicates: true,
+    });
+    created += result.count;
+  }
+  return created;
+}
+
+export function registerSignal(
+  input: SignalInput,
+  spyDaily: Bar[] | null,
+  options: RegisterOptions = {}
+): Promise<number> {
+  return registerSignals([input], spyDaily, options);
 }
 
 export interface ResolveSummary {
@@ -79,6 +112,12 @@ export interface ResolveSummary {
   notTriggered: number;
   stillPending: number;
   errors: string[];
+}
+
+export interface ResolveOptions {
+  source?: "RADAR" | "SETUPS";
+  origin?: OutcomeOriginKey;
+  horizons?: readonly string[];
 }
 
 function entryRuleOf(row: {
@@ -101,7 +140,7 @@ const date = (v: number | null) => (v === null ? null : new Date(v));
 
 export async function resolvePendingOutcomes(
   now = Date.now(),
-  options: { source?: "RADAR" | "SETUPS"; horizons?: readonly string[] } = {}
+  options: ResolveOptions = {}
 ): Promise<ResolveSummary> {
   const summary: ResolveSummary = {
     examined: 0,
@@ -116,12 +155,32 @@ export async function resolvePendingOutcomes(
       status: "PENDING",
       executionVersion: EXECUTION_VERSION,
       ...(options.source ? { source: options.source } : {}),
+      ...(options.origin ? { origin: options.origin } : {}),
       ...(options.horizons ? { horizon: { in: [...options.horizons] } } : {}),
     },
     orderBy: { detectedAt: "asc" },
   });
   summary.examined = pending.length;
   if (!pending.length) return summary;
+
+  const oldestAll = pending[0].detectedAt.getTime();
+  const anyDaily = pending.some((r) => DAILY_HORIZONS.has(r.horizon));
+
+  // Référence de marché : une lecture par passage. Les bougies journalières
+  // (appel Yahoo) ne sont tirées que si un horizon en séances est en attente —
+  // le cycle radar toutes les 5 min (15m/1h) n'en a pas besoin.
+  let benchmark: { intraday: Bar[]; daily: Bar[] } | undefined;
+  try {
+    const [intraday, daily] = await Promise.all([
+      loadIntradayBars(BENCHMARK_SYMBOL, "5m", oldestAll - DAY_MS, now),
+      anyDaily ? spyDailyBars() : Promise.resolve([] as Bar[]),
+    ]);
+    benchmark = { intraday, daily: daily ?? [] };
+  } catch (e) {
+    summary.errors.push(
+      `référence ${BENCHMARK_SYMBOL} indisponible (${e instanceof Error ? e.message : e})`
+    );
+  }
 
   const bySymbol = new Map<string, typeof pending>();
   for (const row of pending) {
@@ -132,16 +191,18 @@ export async function resolvePendingOutcomes(
 
   for (const [symbol, rows] of bySymbol) {
     const oldest = Math.min(...rows.map((r) => r.detectedAt.getTime()));
-    // Les bougies journalières (un appel Yahoo) ne servent qu'aux horizons en
-    // séances : le cycle radar toutes les 5 min (15m/1h) ne doit pas les tirer.
     const needsDaily = rows.some((r) => DAILY_HORIZONS.has(r.horizon));
     let intraday: Bar[];
     let daily: Bar[] | null = [];
     try {
       [intraday, daily] = await Promise.all([
         loadIntradayBars(symbol, "5m", oldest - DAY_MS, now),
-        // 2 ans : couvre 20 séances après n'importe quel signal en attente.
-        needsDaily ? fetchDailyBars(symbol, "2y") : Promise.resolve([] as Bar[]),
+        !needsDaily
+          ? Promise.resolve([] as Bar[])
+          : symbol === BENCHMARK_SYMBOL
+            ? spyDailyBars()
+            : // 2 ans : couvre 20 séances après n'importe quel signal en attente.
+              fetchDailyBars(symbol, "2y"),
       ]);
     } catch (e) {
       summary.errors.push(`${symbol}: chargement des bougies impossible (${e instanceof Error ? e.message : e})`);
@@ -152,6 +213,8 @@ export async function resolvePendingOutcomes(
       daily = [];
     }
 
+    const updates: Prisma.PrismaPromise<unknown>[] = [];
+    const counted: ("resolved" | "notTriggered" | "insufficient")[] = [];
     for (const row of rows) {
       const signal: SignalInput = {
         source: row.source,
@@ -171,13 +234,14 @@ export async function resolvePendingOutcomes(
         intraday,
         daily,
         now,
+        benchmark,
       });
       if (m.status === "PENDING") {
         summary.stillPending++;
         continue;
       }
-      try {
-        await prisma.signalOutcome.update({
+      updates.push(
+        prisma.signalOutcome.update({
           where: { id: row.id },
           data: {
             status: m.status,
@@ -189,14 +253,26 @@ export async function resolvePendingOutcomes(
             netReturnPct: num(m.netReturnPct),
             mfePct: num(m.mfePct),
             maePct: num(m.maePct),
+            benchmarkReturnPct: num(m.benchmarkReturnPct),
             detail: m.detail,
           },
-        });
-        if (m.status === "RESOLVED") summary.resolved++;
-        else if (m.status === "NOT_TRIGGERED") summary.notTriggered++;
-        else summary.insufficient++;
+        })
+      );
+      counted.push(
+        m.status === "RESOLVED"
+          ? "resolved"
+          : m.status === "NOT_TRIGGERED"
+            ? "notTriggered"
+            : "insufficient"
+      );
+    }
+    // Écritures par paquets : un rejeu historique résout des milliers de lignes.
+    for (let i = 0; i < updates.length; i += UPDATE_CHUNK) {
+      try {
+        await prisma.$transaction(updates.slice(i, i + UPDATE_CHUNK));
+        for (const key of counted.slice(i, i + UPDATE_CHUNK)) summary[key]++;
       } catch (e) {
-        summary.errors.push(`${symbol} ${row.horizon}: écriture impossible (${e instanceof Error ? e.message : e})`);
+        summary.errors.push(`${symbol}: écriture impossible (${e instanceof Error ? e.message : e})`);
       }
     }
   }

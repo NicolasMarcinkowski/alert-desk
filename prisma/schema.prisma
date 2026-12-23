@@ -895,6 +895,16 @@ enum OutcomeStatus {
   @@schema("app")
 }
 
+/// LIVE = signal observé en production au moment où il s'est produit ;
+/// BACKFILL = signal rejoué a posteriori sur les bougies persistées (mêmes
+/// règles, détection simulée). Jamais mélangés par défaut dans le labo.
+enum OutcomeOrigin {
+  LIVE
+  BACKFILL
+
+  @@schema("app")
+}
+
 /// Régime calculé avec les SEULES données disponibles à la détection
 /// (clôtures journalières SPY strictement antérieures au jour NY du signal).
 enum MarketRegime {
@@ -914,6 +924,7 @@ enum MarketRegime {
 model SignalOutcome {
   id               String        @id @default(uuid())
   source           OutcomeSource
+  origin           OutcomeOrigin @default(LIVE)
   /// id du signal dans sa table d'origine (radar_signals.id ou setups.id)
   signalId         String        @map("signal_id")
   symbol           String
@@ -940,6 +951,9 @@ model SignalOutcome {
   exitPrice        Decimal?      @map("exit_price") @db.Decimal(18, 6)
   grossReturnPct   Decimal?      @map("gross_return_pct") @db.Decimal(12, 6)
   netReturnPct     Decimal?      @map("net_return_pct") @db.Decimal(12, 6)
+  /// Rendement BRUT non signé du SPY sur le même intervalle entrée → sortie (%).
+  /// Excès du signal = gross_return_pct − direction × benchmark_return_pct.
+  benchmarkReturnPct Decimal?    @map("benchmark_return_pct") @db.Decimal(12, 6)
   /// Excursions favorable / défavorable en % (≥ 0), sur le chemin entrée→sortie
   mfePct           Decimal?      @map("mfe_pct") @db.Decimal(12, 6)
   maePct           Decimal?      @map("mae_pct") @db.Decimal(12, 6)
@@ -950,10 +964,31 @@ model SignalOutcome {
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @updatedAt @map("updated_at")
 
-  @@unique([source, signalId, horizon, executionVersion])
+  /// Identité d'une mesure — nom explicite (le nom généré dépasserait 63 caractères)
+  @@unique([source, origin, signalId, strategyVersion, executionVersion, horizon], map: "signal_outcomes_identity_key")
   @@index([strategyKey, strategyVersion, status])
   @@index([symbol, detectedAt])
-  @@index([status])
+  @@index([origin, status])
   @@map("signal_outcomes")
+  @@schema("app")
+}
+
+/// Battement des tâches planifiées (crons NAS) — rend visible depuis l'app ce
+/// qui ne l'est que sur le NAS : la tâche est-elle appelée, réussit-elle ?
+/// Une ligne par tâche, écrasée à chaque passage (pas d'historique).
+model JobHeartbeat {
+  /// "cron:intraday" | "cron:setups" | "cron:nightly" | …
+  job            String    @id
+  /// Dernier appel authentifié, même sans travail (hors fenêtre de marché)
+  lastCallAt     DateTime? @map("last_call_at")
+  lastOkAt       DateTime? @map("last_ok_at")
+  lastErrorAt    DateTime? @map("last_error_at")
+  lastError      String?   @map("last_error")
+  lastDurationMs Int?      @map("last_duration_ms")
+  /// Résumé du dernier passage réussi (compteurs) — jamais de secret
+  details        Json?
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("job_heartbeats")
   @@schema("app")
 }
