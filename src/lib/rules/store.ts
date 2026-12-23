@@ -60,6 +60,18 @@ export async function runRuleStudies(): Promise<StudyRunSummary> {
     pause: () => new Promise((resolve) => setImmediate(resolve)),
   });
   const computedAt = new Date();
+  // Ancienneté du verdict : conservée tant qu'il ne change pas. Le recalcul
+  // nocturne consulte l'échantillon final chaque jour ; la date depuis laquelle
+  // une règle est validée, et les résultats réels des recommandations émises
+  // depuis, sont la seule validation réellement prospective.
+  const previous = await loadStudyMap();
+  for (const study of studies) {
+    const before = previous.get(study.key);
+    study.verdictSince =
+      before && before.verdict === study.verdict && before.verdictSince
+        ? before.verdictSince
+        : computedAt.toISOString();
+  }
   await prisma.$transaction([
     prisma.ruleStudyRecord.deleteMany({
       where: { key: { notIn: studies.map((s) => s.key) } },

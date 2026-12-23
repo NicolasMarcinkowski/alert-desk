@@ -146,7 +146,7 @@ export default async function RecommendationsPage() {
   const since = new Date();
   since.setUTCDate(since.getUTCDate() - HISTORY_DAYS);
 
-  const [user, setups] = await Promise.all([
+  const [user, setups, validatedCount] = await Promise.all([
     prisma.user.findUnique({
       where: { id: session!.user.id },
       select: { capital: true },
@@ -154,6 +154,9 @@ export default async function RecommendationsPage() {
     prisma.setup.findMany({
       where: { signaledAt: { gte: since } },
       orderBy: { signaledAt: "desc" },
+    }),
+    prisma.ruleStudyRecord.count({
+      where: { payload: { path: ["verdict"], equals: "VALIDEE" } },
     }),
   ]);
   const capital = user?.capital ? Number(user.capital) : null;
@@ -178,7 +181,9 @@ export default async function RecommendationsPage() {
       <h2 className="mb-3 text-sm font-semibold">À saisir ({toTake.length})</h2>
       {toTake.length === 0 ? (
         <p className="mb-6 rounded-xl border border-edge bg-surface p-4 text-sm text-ink-soft">
-          Aucune recommandation à saisir aujourd&apos;hui.{" "}
+          {validatedCount === 0
+            ? "Aucune règle n'a fait ses preuves sur dix ans d'historique : rien n'est recommandé. Les signaux restent suivis ci-dessous."
+            : "Aucune recommandation à saisir aujourd'hui."}{" "}
           <Link href="/classement" className="text-accent">
             Voir les règles et leurs résultats →
           </Link>
@@ -249,11 +254,14 @@ export default async function RecommendationsPage() {
         </div>
       )}
 
-      <details className="rounded-xl border border-edge bg-surface">
+      <details
+        className="rounded-xl border border-edge bg-surface"
+        open={toTake.length + inPosition.length === 0}
+      >
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">
           Signaux en observation ({watching.length})
           <span className="ml-2 font-normal text-ink-mute">
-            règles non validées : suivies en silence, jamais notifiées
+            règles sans avantage prouvé : suivies, jamais notifiées
           </span>
         </summary>
         {watching.length === 0 ? (

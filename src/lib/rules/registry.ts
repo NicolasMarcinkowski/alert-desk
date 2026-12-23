@@ -13,6 +13,12 @@ import {
   rsi2Rebond,
 } from "@/lib/setups/strategies";
 import { detectorStrategy } from "./plan";
+import {
+  donchianReference,
+  pullbackReference,
+  putsReference,
+  rsi2Reference,
+} from "./reference-plans";
 import { SYSTEMATIC_RULES } from "./systematic";
 import type { CandleRule, PlanName, RuleDefinition } from "./types";
 
@@ -26,6 +32,8 @@ const PLAYBOOK_RULES: readonly RuleDefinition[] = [
     direction: "CALL",
     plan: "PLAYBOOK",
     fn: pullbackEma20,
+    reference: pullbackReference,
+    referenceKind: "identique",
   },
   {
     key: "donchian_55",
@@ -36,6 +44,8 @@ const PLAYBOOK_RULES: readonly RuleDefinition[] = [
     direction: "CALL",
     plan: "PLAYBOOK",
     fn: donchian55,
+    reference: donchianReference,
+    referenceKind: "approchée",
   },
   {
     key: "puts_defensifs",
@@ -46,6 +56,8 @@ const PLAYBOOK_RULES: readonly RuleDefinition[] = [
     direction: "PUT",
     plan: "PLAYBOOK",
     fn: putsDefensifs,
+    reference: putsReference,
+    referenceKind: "approchée",
   },
   {
     key: "rsi2_rebond",
@@ -56,6 +68,8 @@ const PLAYBOOK_RULES: readonly RuleDefinition[] = [
     direction: "CALL",
     plan: "PLAYBOOK",
     fn: rsi2Rebond,
+    reference: rsi2Reference,
+    referenceKind: "identique",
   },
   {
     key: "fade_sequence",
@@ -66,6 +80,8 @@ const PLAYBOOK_RULES: readonly RuleDefinition[] = [
     direction: "MIXTE",
     plan: "PLAYBOOK",
     fn: fadeSequence,
+    // L'objectif dépend de la série en cours : aucun plan équivalent hors signal.
+    referenceKind: "aucune",
   },
 ];
 
@@ -81,6 +97,8 @@ function fromDetector(
     direction: rule.direction,
     plan,
     fn: detectorStrategy({ ...rule, plan }),
+    // Le plan commun appliqué un jour quelconque EST la référence (cases partagées).
+    referenceKind: "identique",
   };
 }
 

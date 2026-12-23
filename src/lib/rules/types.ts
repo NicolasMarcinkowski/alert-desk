@@ -57,6 +57,14 @@ export interface CandleRule {
   detect(bars: Bar[]): boolean;
 }
 
+/**
+ * Qualité de la référence « même plan un jour quelconque » d'une règle :
+ *  - identique : mêmes niveaux que la règle (seule qualité qui permet de valider) ;
+ *  - approchée : plan ancré sur la clôture faute de niveau hors signal ;
+ *  - aucune : plan non reproductible hors signal → avantage non mesurable.
+ */
+export type ReferenceKind = "identique" | "approchée" | "aucune";
+
 /** Règle complète du registre : identité, explication, plan et fonction d'évaluation. */
 export interface RuleDefinition {
   key: string;
@@ -67,6 +75,13 @@ export interface RuleDefinition {
   direction: RuleDirection | "MIXTE";
   plan: PlanName;
   fn: StrategyFn;
+  /**
+   * Le même plan d'exécution SANS les filtres de la règle (voir
+   * reference-plans.ts). Absent pour les règles « détecteur » : leur plan
+   * commun est déjà leur référence.
+   */
+  reference?: StrategyFn;
+  referenceKind: ReferenceKind;
 }
 
 export type RuleVerdict = "VALIDEE" | "EN_OBSERVATION" | "NON_CONCLUANTE";
@@ -131,6 +146,9 @@ export interface RuleStudy {
     expectancyR: number | null;
     edgeR: number | null;
   }[];
+  /** Qualité de la référence utilisée, et nombre de signaux où elle s'écarte du plan réel. */
+  reference: ReferenceKind;
+  referenceMismatches: number;
   /** Significatif après correction de Benjamini-Hochberg (échantillon de développement). */
   significant: boolean;
   verdict: RuleVerdict;
@@ -139,6 +157,8 @@ export interface RuleStudy {
   /** Rang parmi les règles validées puis en observation, par avantage décroissant. */
   rank: number | null;
   computedAt: string;
+  /** Depuis quand la règle porte ce verdict sans interruption (posé par store.ts). */
+  verdictSince?: string;
 }
 
 /** Preuve figée sur un signal recommandé (colonne `setups.evidence`). */

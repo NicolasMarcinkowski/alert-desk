@@ -10,6 +10,8 @@ import {
 import { SYSTEMATIC_RULES } from "../../src/lib/rules/systematic.ts";
 import { detectorStrategy, barsWithLive, PLANS } from "../../src/lib/rules/plan.ts";
 import type { RuleDefinition } from "../../src/lib/rules/types.ts";
+import { pullbackReference, rsi2Reference } from "../../src/lib/rules/reference-plans.ts";
+import { pullbackEma20 } from "../../src/lib/setups/strategies.ts";
 import type { StrategyInput } from "../../src/lib/setups/strategies.ts";
 
 let failures = 0;
@@ -114,6 +116,33 @@ const rule = (key: string) => SYSTEMATIC_RULES.find((r) => r.key === key)!;
   }
 }
 
+// --- Plans de référence : mêmes niveaux que la règle, sans ses filtres
+{
+  // 30 séances closes parfaitement plates : clôture 100, haut 101, bas 99.
+  // ATR14 = 2 (amplitude constante), EMA20 = 100, plus-haut de la veille 101,
+  // plus-bas 5 jours 99. Entrée = max(101 × 1,0005 ; 100) = 101,0505 → 101,05 ;
+  // stop = 99 − 0,5 × 2 = 98 ; R = 3,0505 ; objectif = 101,0505 + 1,5 × 3,0505 = 105,62625 → 105,63.
+  const bars = flat(31);
+  const today = bars[bars.length - 1];
+  const input: StrategyInput = {
+    symbol: "TEST", etf: true, bars, live: 100, options: null, ivRank: null,
+    earnings: { known: true, date: null }, now: today.t + 3_600_000,
+  };
+  const ref = pullbackReference(input);
+  const ok = ref !== null && !("skipped" in ref);
+  check("référence du repli : plan calculé", ok, true);
+  if (ref !== null && !("skipped" in ref)) {
+    check("référence du repli : niveaux à la main", [ref.entry, ref.stop, ref.target1, ref.entryMode, ref.entryWindowDays, ref.timeStopDays], [101.05, 98, 105.63, "level_cross", 3, 10]);
+  }
+  // Sur ces mêmes bougies la RÈGLE, elle, ne signale rien (pas de tendance haussière établie)
+  check("la règle filtre là où la référence ne filtre pas", pullbackEma20(input), { skipped: "historique de bougies insuffisant (il faut ~220 séances)" });
+  const rsi = rsi2Reference(input);
+  if (rsi !== null && !("skipped" in rsi)) {
+    check("référence RSI 2 : clôture, stop à 1 ATR, sortie SMA5", [rsi.entry, rsi.stop, rsi.entryMode, rsi.exitRule, rsi.timeStopDays], [100, 98, "signal_close", "close_above_sma5", 5]);
+  }
+  check("référence RSI 2 : ETF uniquement", rsi2Reference({ ...input, etf: false }), null);
+}
+
 // --- Étude : causalité, non-chevauchement, verdict d'une règle sans avantage
 {
   // 900 séances d'une marche déterministe (pas de hasard : générateur congruentiel)
@@ -129,7 +158,7 @@ const rule = (key: string) => SYSTEMATIC_RULES.find((r) => r.key === key)!;
   const calls: { now: number; last: number; len: number; future: boolean }[] = [];
   const spied: RuleDefinition = {
     key: "espion", label: "Espion", theorem: "Entre chaque jour possible.", family: "tendance",
-    direction: "CALL", plan: "COURT",
+    direction: "CALL", plan: "COURT", referenceKind: "identique",
     fn: (input) => {
       const last = input.bars[input.bars.length - 1];
       calls.push({ now: input.now!, last: last.t, len: input.bars.length, future: input.bars.some((b) => b.t > input.now!) });
@@ -153,6 +182,10 @@ const rule = (key: string) => SYSTEMATIC_RULES.find((r) => r.key === key)!;
   check("échantillon final = 2 dernières années", study.holdoutFrom, new Date(bars[899].t - 730 * DAY).toISOString().slice(0, 10));
   check("règle muette : aucun cas, non concluante, sans rang", [empty.overall.n, empty.verdict, empty.rank], [0, "NON_CONCLUANTE", null]);
   check("règle muette : la raison est dite", empty.reasons.length > 0, true);
+  check("qualité de référence reportée", [study.reference, study.referenceMismatches], ["identique", 0]);
+  // Même règle, déclarée avec une référence seulement approchée : jamais validée, et la raison est donnée
+  const [approx] = await runStudy([{ ...spied, key: "approx", referenceKind: "approchée" }], [{ symbol: "TEST", etf: true, bars }], bars);
+  check("référence approchée : jamais validée", [approx.verdict !== "VALIDEE", approx.reasons.some((r) => r.includes("approchée"))], [true, true]);
 }
 
 if (failures) {

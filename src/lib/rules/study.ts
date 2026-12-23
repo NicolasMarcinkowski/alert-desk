@@ -13,11 +13,16 @@
  *  - pas de chevauchement : un seul signal ouvert par règle et par titre, et
  *    trois jours de calme après une résolution (comme le scanner) ;
  *  - coûts déduits (10 points de base aller-retour, convertis en R) ;
- *  - référence appariée : pour chaque trade, l'espérance d'une entrée un jour
- *    QUELCONQUE sur le même titre, dans le même sens, le même régime, la même
- *    période et avec le plan commun le plus proche. L'avantage d'une règle
- *    est l'écart à cette référence — sur un univers de titres gagnants, c'est
- *    la seule mesure qui ne flatte pas les figures haussières ;
+ *  - référence appariée : pour chaque trade, l'espérance du MÊME plan
+ *    d'exécution appliqué un jour QUELCONQUE sur le même titre, dans le même
+ *    sens, le même régime et la même période. L'avantage d'une règle est
+ *    l'écart à cette référence : il isole ce que valent ses conditions
+ *    d'entrée, ni la dérive de titres gagnants ni la façon d'entrer et de
+ *    sortir. Une règle dont le plan n'est pas reproduit à l'identique hors
+ *    signal (`reference-plans.ts`) ne peut pas être validée ;
+ *  - rendements à horizon fixe mesurés sur TOUS les signaux, y compris ceux
+ *    qui n'ont pas déclenché d'entrée : conditionner sur le franchissement
+ *    ultérieur d'un niveau serait lire l'avenir ;
  *  - test en grappes par séance (les signaux d'un même jour sont corrélés) ;
  *  - tests multiples corrigés par Benjamini-Hochberg ;
  *  - les deux dernières années forment un échantillon final intact : une
@@ -28,11 +33,11 @@ import { atr } from "@/lib/indicators";
 import type { Bar } from "@/lib/marketdata/bars";
 import { classifyRegime } from "@/lib/marketdata/regime";
 import { replaySetup, type ReplayableSetup } from "@/lib/setups/replay";
-import { isSkip, type SetupSignal } from "@/lib/setups/strategies";
+import { isSkip, type SetupSignal, type StrategyInput } from "@/lib/setups/strategies";
 import { PLANS, PLAN_DESCRIPTIONS } from "./plan";
 import type {
   HorizonStat,
-  PlanName,
+  ReferenceKind,
   RuleDefinition,
   RuleStudy,
   RuleVerdict,
@@ -87,6 +92,10 @@ interface Trade {
   netR: number;
   days: number;
   baseR: number | null;
+}
+
+/** Rendements à horizon fixe d'un SIGNAL (qu'il ait ou non déclenché une entrée). */
+interface Observation {
   fwd: (number | null)[];
   baseFwd: (number | null)[];
   spyExcess: (number | null)[];
@@ -260,7 +269,7 @@ function sampleStat(trades: Trade[]): SampleStat {
   };
 }
 
-function horizonStat(trades: Trade[], k: number): HorizonStat {
+function horizonStat(trades: Observation[], k: number): HorizonStat {
   const values = trades.map((t) => t.fwd[k]).filter((v): v is number => v !== null);
   const edges: number[] = [];
   const excess: number[] = [];
@@ -283,7 +292,9 @@ function horizonStat(trades: Trade[], k: number): HorizonStat {
 function judge(
   development: SampleStat,
   holdout: SampleStat,
-  significant: boolean
+  significant: boolean,
+  reference: ReferenceKind,
+  mismatches: number
 ): { verdict: RuleVerdict; reasons: string[] } {
   const P = STUDY_PROTOCOL;
   const devChecks: [boolean, string][] = [
@@ -299,6 +310,14 @@ function judge(
     [(holdout.edgeR ?? -1) > 0, "aucun avantage sur les deux dernières années"],
   ];
   const reasons = [...devChecks, ...holdChecks].filter(([ok]) => !ok).map(([, why]) => why);
+  // Sans référence à plan IDENTIQUE, l'avantage peut venir du plan et non de la règle.
+  if (reference === "aucune") {
+    reasons.push("plan non reproductible hors signal : avantage non mesurable");
+  } else if (reference === "approchée") {
+    reasons.push("référence seulement approchée : l'avantage peut venir du plan d'exécution, pas de la règle");
+  } else if (mismatches > 0) {
+    reasons.push(`référence différente du plan réel sur ${mismatches} signal(aux)`);
+  }
   if (reasons.length === 0) return { verdict: "VALIDEE", reasons };
   const positiveInDev = (development.expectancyR ?? -1) > 0 && (development.edgeR ?? -1) > 0;
   const holdoutTooSmall = holdout.n < P.minHoldoutTrades;
@@ -416,31 +435,59 @@ export async function runStudy(
     await pause();
   }
 
+  /** La règle telle que le scanner l'aurait évaluée à la clôture de la séance i. */
+  const inputAt = (p: Prepared, i: number): StrategyInput => ({
+    symbol: p.symbol,
+    etf: p.etf,
+    bars: p.bars.slice(Math.max(0, i - (P.windowBars - 1)), i + 1),
+    live: p.bars[i].c,
+    options: null,
+    ivRank: null,
+    // Calendrier des résultats non rejouable sur dix ans : filtre neutre
+    // (le scanner réel, lui, bloque les titres à 14 jours d'une publication).
+    earnings: { known: true, date: null },
+    now: p.bars[i].t + 6 * 3_600_000,
+  });
+
   // --- Rejeu de chaque règle
   const drafts: (Omit<RuleStudy, "significant" | "verdict" | "reasons" | "rank">)[] = [];
   for (const rule of rules) {
     const trades: Trade[] = [];
+    const observations: Observation[] = [];
     let signals = 0;
     let cancelled = 0;
     let open = 0;
+    let mismatches = 0;
+
+    // Référence propre à la règle : son plan, sans ses filtres, chaque jour possible.
+    const reference = rule.reference;
+    if (reference) {
+      for (const p of prepared) {
+        for (let i = 30; i < p.bars.length - 1; i++) {
+          const ref = reference(inputAt(p, i));
+          if (ref === null || isSkip(ref)) continue;
+          const sim = simulate(toReplayable(ref, p.days[i]), p.bars, i);
+          if (sim.kind !== "resolved") continue;
+          const dir = ref.direction === "CALL" ? 1 : -1;
+          planBase.add(
+            cellKeys(`${p.symbol}|${dir}|ref:${rule.key}`, p.regime[i], p.sample[i]),
+            sim.netR
+          );
+        }
+        await pause();
+      }
+    }
+    // Les règles « détecteur » partagent les cases de leur plan commun.
+    const baseKey = reference ? `ref:${rule.key}` : rule.plan === "PLAYBOOK" ? null : rule.plan;
+
     for (const p of prepared) {
       let busyUntil = -Infinity;
       let lastSignalDay = "";
       for (let i = 30; i < p.bars.length; i++) {
         const bar = p.bars[i];
         if (bar.t <= busyUntil) continue;
-        const result = rule.fn({
-          symbol: p.symbol,
-          etf: p.etf,
-          bars: p.bars.slice(Math.max(0, i - (P.windowBars - 1)), i + 1),
-          live: bar.c,
-          options: null,
-          ivRank: null,
-          // Calendrier des résultats non rejouable sur dix ans : filtre neutre
-          // (le scanner réel, lui, bloque les titres à 14 jours d'une publication).
-          earnings: { known: true, date: null },
-          now: bar.t + 6 * 3_600_000,
-        });
+        const input = inputAt(p, i);
+        const result = rule.fn(input);
         if (result === null || isSkip(result)) continue;
         // « Fade de séquence » : un seul signal par série (comme le scanner)
         const streakStart = result.context.streakStartDay;
@@ -448,6 +495,36 @@ export async function runStudy(
 
         signals++;
         lastSignalDay = p.days[i];
+        const dir = result.direction === "CALL" ? 1 : -1;
+        // Rendements à horizon fixe : relevés pour TOUT signal, avant de savoir
+        // s'il déclenchera une entrée.
+        observations.push({
+          fwd: p.fwd[i].map((g) => (g === null ? null : dir * g - costPct)),
+          baseFwd: HORIZONS.map((_, k) =>
+            fwdBase.mean(cellKeys(`${p.symbol}|${dir}|h${k}`, p.regime[i], p.sample[i]))
+          ),
+          spyExcess: p.fwd[i].map((g, k) => {
+            const ref = p.spyFwd[i][k];
+            return g === null || ref === null ? null : dir * (g - ref);
+          }),
+        });
+        // Une référence dite identique doit produire exactement le plan de la règle.
+        if (reference && rule.referenceKind === "identique") {
+          const ref = reference(input);
+          const same =
+            ref !== null &&
+            !isSkip(ref) &&
+            ref.direction === result.direction &&
+            ref.entry === result.entry &&
+            ref.stop === result.stop &&
+            ref.target1 === result.target1 &&
+            ref.timeStopDays === result.timeStopDays &&
+            ref.entryMode === result.entryMode &&
+            ref.entryWindowDays === result.entryWindowDays &&
+            ref.cancelGapAtr === result.cancelGapAtr &&
+            ref.exitRule === result.exitRule;
+          if (!same) mismatches++;
+        }
         const sim = simulate(toReplayable(result, p.days[i]), p.bars, i);
         if (sim.kind === "open") {
           open++;
@@ -458,9 +535,6 @@ export async function runStudy(
           cancelled++;
           continue;
         }
-        const dir = result.direction === "CALL" ? 1 : -1;
-        const basePlan: Exclude<PlanName, "PLAYBOOK"> =
-          rule.plan === "PLAYBOOK" ? (result.timeStopDays <= 10 ? "COURT" : "SUIVI") : rule.plan;
         trades.push({
           symbol: p.symbol,
           day: p.days[i],
@@ -469,15 +543,10 @@ export async function runStudy(
           regime: p.regime[i],
           netR: sim.netR,
           days: sim.days,
-          baseR: planBase.mean(cellKeys(`${p.symbol}|${dir}|${basePlan}`, p.regime[i], p.sample[i])),
-          fwd: p.fwd[i].map((g) => (g === null ? null : dir * g - costPct)),
-          baseFwd: HORIZONS.map((_, k) =>
-            fwdBase.mean(cellKeys(`${p.symbol}|${dir}|h${k}`, p.regime[i], p.sample[i]))
-          ),
-          spyExcess: p.fwd[i].map((g, k) => {
-            const ref = p.spyFwd[i][k];
-            return g === null || ref === null ? null : dir * (g - ref);
-          }),
+          baseR:
+            baseKey === null
+              ? null
+              : planBase.mean(cellKeys(`${p.symbol}|${dir}|${baseKey}`, p.regime[i], p.sample[i])),
         });
       }
       await pause();
@@ -504,10 +573,12 @@ export async function runStudy(
       holdout: sampleStat(trades.filter((t) => t.sample === "holdout")),
       overall: sampleStat(trades),
       horizons: {
-        "1d": horizonStat(trades, 0),
-        "5d": horizonStat(trades, 1),
-        "20d": horizonStat(trades, 2),
+        "1d": horizonStat(observations, 0),
+        "5d": horizonStat(observations, 1),
+        "20d": horizonStat(observations, 2),
       },
+      reference: rule.referenceKind,
+      referenceMismatches: mismatches,
       byRegime: regimes.map((regime) => {
         const stat = sampleStat(trades.filter((t) => t.regime === regime));
         return { regime, n: stat.n, expectancyR: stat.expectancyR, edgeR: stat.edgeR };
@@ -524,7 +595,7 @@ export async function runStudy(
   const studies: RuleStudy[] = drafts.map((d, i) => ({
     ...d,
     significant: significant.has(i),
-    ...judge(d.development, d.holdout, significant.has(i)),
+    ...judge(d.development, d.holdout, significant.has(i), d.reference, d.referenceMismatches),
     rank: null,
   }));
   let rank = 0;
