@@ -18,9 +18,16 @@ import {
   type OptionsChain,
 } from "@/lib/options/analysis";
 import { lastUsTradingDay } from "@/lib/options/iv-rank";
+import { yahooUserAgent } from "./yahoo-chart";
 
-const UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+/**
+ * Sources du cookie de session, dans l'ordre. `fc.yahoo.com` répond 404 mais
+ * pose le cookie A3 dans une réponse minuscule ; la page d'accueil renvoie
+ * désormais des en-têtes qui débordent le client HTTP de Node
+ * (UND_ERR_HEADERS_OVERFLOW, constaté le 23 déc. 2026) — gardée en repli.
+ */
+const COOKIE_SOURCES = ["https://fc.yahoo.com/", "https://finance.yahoo.com/"];
+const HANDSHAKE_TIMEOUT_MS = 10_000;
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const ANALYSIS_TTL_MS = 30 * 60 * 1000;
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
@@ -33,6 +40,9 @@ interface YahooSession {
 interface OptionsCacheState {
   session: YahooSession | null;
   analysis: Map<string, { data: OptionsAnalysis | null; at: number }>;
+  lastOkAt?: number | null;
+  lastFailAt?: number | null;
+  lastFailReason?: string | null;
 }
 
 const globalRef = globalThis as unknown as {
@@ -45,33 +55,74 @@ function state(): OptionsCacheState {
   return globalRef.__alertDeskOptions;
 }
 
+function fail(reason: string): null {
+  const s = state();
+  s.lastFailAt = Date.now();
+  s.lastFailReason = reason;
+  return null;
+}
+
+/** État du dernier accès à la chaîne d'options — exposé dans la santé de l'app. */
+export function optionsChainStatus(): {
+  lastOkAt: number | null;
+  lastFailAt: number | null;
+  lastFailReason: string | null;
+} {
+  const s = state();
+  return {
+    lastOkAt: s.lastOkAt ?? null,
+    lastFailAt: s.lastFailAt ?? null,
+    lastFailReason: s.lastFailReason ?? null,
+  };
+}
+
 async function getSession(force = false): Promise<YahooSession | null> {
   const s = state();
   if (!force && s.session && Date.now() - s.session.at < SESSION_TTL_MS) {
     return s.session;
   }
-  try {
-    const home = await fetch("https://finance.yahoo.com/", {
-      headers: { "User-Agent": UA, Accept: "text/html" },
-      redirect: "follow",
-    });
-    const setCookies =
-      (home.headers as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
-    const cookie = setCookies.map((c) => c.split(";")[0]).join("; ");
-    if (!cookie) return null;
-    const crumbRes = await fetch(
-      "https://query1.finance.yahoo.com/v1/test/getcrumb",
-      { headers: { "User-Agent": UA, Cookie: cookie, Accept: "text/plain" } }
-    );
-    if (!crumbRes.ok) return null;
-    const crumb = (await crumbRes.text()).trim();
-    // Une réponse throttlée ("Too Many Requests") ou vide n'est pas un crumb.
-    if (!crumb || crumb.length > 64 || /\s/.test(crumb)) return null;
-    s.session = { cookie, crumb, at: Date.now() };
-    return s.session;
-  } catch {
-    return null;
+  const ua = yahooUserAgent();
+  let reason = "aucune source de cookie";
+  for (const source of COOKIE_SOURCES) {
+    try {
+      const res = await fetch(source, {
+        headers: { "User-Agent": ua, Accept: "text/html" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(HANDSHAKE_TIMEOUT_MS),
+      });
+      const setCookies =
+        (res.headers as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+      const cookie = setCookies.map((c) => c.split(";")[0]).join("; ");
+      if (!cookie) {
+        reason = `pas de cookie (${new URL(source).hostname})`;
+        continue;
+      }
+      const crumbRes = await fetch(
+        "https://query1.finance.yahoo.com/v1/test/getcrumb",
+        {
+          headers: { "User-Agent": ua, Cookie: cookie, Accept: "text/plain" },
+          signal: AbortSignal.timeout(HANDSHAKE_TIMEOUT_MS),
+        }
+      );
+      if (!crumbRes.ok) {
+        reason = `crumb HTTP ${crumbRes.status}`;
+        continue;
+      }
+      const crumb = (await crumbRes.text()).trim();
+      // Une réponse throttlée ("Too Many Requests") ou vide n'est pas un crumb.
+      if (!crumb || crumb.length > 64 || /\s/.test(crumb)) {
+        reason = "crumb invalide";
+        continue;
+      }
+      s.session = { cookie, crumb, at: Date.now() };
+      return s.session;
+    } catch (e) {
+      // ex. UND_ERR_HEADERS_OVERFLOW sur la page d'accueil → source suivante
+      const cause = (e as { cause?: { code?: string } })?.cause?.code;
+      reason = `${new URL(source).hostname}: ${cause ?? (e instanceof Error ? e.name : "erreur")}`;
+    }
   }
+  return fail(`poignée de main impossible (${reason})`);
 }
 
 function toLegs(arr: unknown): OptionLeg[] {
@@ -109,18 +160,23 @@ export async function fetchOptionsChain(
           sym
         )}?crumb=${encodeURIComponent(session.crumb)}`,
         {
-          headers: { "User-Agent": UA, Cookie: session.cookie, Accept: "application/json" },
+          headers: {
+            "User-Agent": yahooUserAgent(),
+            Cookie: session.cookie,
+            Accept: "application/json",
+          },
           cache: "no-store",
+          signal: AbortSignal.timeout(HANDSHAKE_TIMEOUT_MS),
         }
       );
-    } catch {
-      return null;
+    } catch (e) {
+      return fail(`chaîne ${sym}: ${e instanceof Error ? e.name : "erreur réseau"}`);
     }
     if (res.status === 401) {
       state().session = null; // crumb périmé → on refait le handshake
       continue;
     }
-    if (!res.ok) return null;
+    if (!res.ok) return fail(`chaîne ${sym}: HTTP ${res.status}`);
     const data = (await res.json().catch(() => null)) as {
       optionChain?: { result?: unknown[] };
     } | null;
@@ -136,7 +192,10 @@ export async function fetchOptionsChain(
       | undefined;
     const spot = Number(result?.quote?.regularMarketPrice);
     const opt = result?.options?.[0];
-    if (!result || !spot || !opt || !opt.expirationDate) return null;
+    if (!result || !spot || !opt || !opt.expirationDate) {
+      return fail(`chaîne ${sym}: réponse sans cotation ni échéance`);
+    }
+    state().lastOkAt = Date.now();
     const expMs = Number(opt.expirationDate) * 1000;
     // Jour de bourse de la donnée : le regularMarketTime Yahoo (epoch s) fait
     // foi — un fetch du week-end reste daté du vendredi. Repli calendaire si
@@ -161,7 +220,7 @@ export async function fetchOptionsChain(
       dataDate,
     };
   }
-  return null;
+  return fail(`chaîne ${sym}: crumb refusé deux fois (401)`);
 }
 
 /**

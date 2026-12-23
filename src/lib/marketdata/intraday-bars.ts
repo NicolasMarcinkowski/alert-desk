@@ -74,11 +74,13 @@ export async function fetchIntradayBars(
   interval: IntradayInterval = "5m",
   range = "1mo"
 ): Promise<Bar[] | null> {
+  // Priorité basse : radar et rejeu passent après cotations et journalier.
   const data = await fetchYahooChart(
     symbol,
     interval,
     range,
-    "&includePrePost=false"
+    "&includePrePost=false",
+    "bulk"
   );
   return data ? parseIntradayBars(data) : null;
 }

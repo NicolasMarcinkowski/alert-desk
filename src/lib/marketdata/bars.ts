@@ -29,7 +29,7 @@ export async function fetchDailyBars(
   symbol: string,
   range = "2y"
 ): Promise<Bar[] | null> {
-  const data = await fetchYahooChart(symbol, "1d", range);
+  const data = await fetchYahooChart(symbol, "1d", range, "", "daily");
   return data ? parseChartBars(data) : null;
 }
 
