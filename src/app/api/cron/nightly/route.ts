@@ -4,6 +4,7 @@ import { captureOptionsSnapshots } from "@/lib/options/snapshot";
 import { SETUPS_UNIVERSE } from "@/lib/setups/strategies";
 import { resolvePendingOutcomes } from "@/lib/outcomes/repository";
 import { pruneIntradayBars } from "@/lib/marketdata/intraday-store";
+import { JOBS, withHeartbeat } from "@/lib/ops/heartbeat";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 
 export const maxDuration = 300;
@@ -21,6 +22,20 @@ const SYNC_RUN_RETENTION_DAYS = 90;
 export async function GET(request: Request) {
   if (!validateAuthToken(request, "CRON_SECRET")) return unauthorized();
 
+  const payload = await withHeartbeat(JOBS.nightly.key, runNightly, (p) => ({
+    comptes: p.results.length,
+    erreursSync: p.results.filter((r) => r.status === "ERROR").length,
+    photosOptions: p.optionsSnapshots.captured.length,
+    photosOptionsEchec: p.optionsSnapshots.failed.length,
+    issuesResolues: p.outcomes.resolved,
+    issuesEnAttente: p.outcomes.stillPending,
+    erreursIssues: p.outcomes.errors.length,
+    bougiesPurgees: p.purged.intradayBars,
+  }));
+  return Response.json(payload);
+}
+
+async function runNightly() {
   const results = await runSync({ kind: "ACTIVITY", trigger: "CRON" });
 
   const rawCutoff = new Date(
@@ -54,7 +69,7 @@ export async function GET(request: Request) {
   for (const line of outcomes.errors) console.warn(`[nightly] issues: ${line}`);
   const intradayPurged = await pruneIntradayBars();
 
-  return Response.json({
+  return {
     results,
     purged: {
       rawStatements: rawPurged.count,
@@ -63,5 +78,5 @@ export async function GET(request: Request) {
     },
     optionsSnapshots,
     outcomes,
-  });
+  };
 }

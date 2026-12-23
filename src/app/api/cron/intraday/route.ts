@@ -1,5 +1,6 @@
 import { runSync } from "@/lib/sync/orchestrator";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
+import { JOBS, recordCall, withHeartbeat } from "@/lib/ops/heartbeat";
 
 export const maxDuration = 300;
 
@@ -24,9 +25,20 @@ export async function GET(request: Request) {
 
   const force = new URL(request.url).searchParams.get("force") === "true";
   if (!force && !isWithinMarketHours(new Date())) {
+    // L'appel est tracé même sans travail : il prouve que le cron NAS tourne.
+    await recordCall(JOBS.intraday.key);
     return Response.json({ skipped: true, reason: "hors fenêtre de marché" });
   }
 
-  const results = await runSync({ kind: "TRADE_CONFIRMS", trigger: "CRON" });
+  const results = await withHeartbeat(
+    JOBS.intraday.key,
+    () => runSync({ kind: "TRADE_CONFIRMS", trigger: "CRON" }),
+    (r) => ({
+      comptes: r.length,
+      succes: r.filter((x) => x.status === "SUCCESS").length,
+      erreurs: r.filter((x) => x.status === "ERROR").length,
+      ignores: r.filter((x) => x.status === "SKIPPED").length,
+    })
+  );
   return Response.json({ results });
 }

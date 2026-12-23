@@ -182,6 +182,31 @@ const later = OPEN + 10 * DAY;
   check("close avec entrée à la clôture → horizon nul", c.status, "INSUFFICIENT_DATA");
 }
 
+// --- Demi-séance (forme réelle du 27 nov. 2026) : 42 bougies de 9:30 à 12:55,
+// puis une bougie de fixing horodatée 13:00. La séance est COMPLÈTE : « close »
+// se mesure sur la bougie de 13:00, et le reste de séance est reconnu.
+{
+  const HALF = Date.UTC(2026, 10, 27, 14, 30); // 9:30 ET (heure d'hiver)
+  const half = Array.from({ length: 43 }, (_, i) => ({
+    t: HALF + i * STEP, o: 50 + i / 10, h: 50.3 + i / 10, l: 49.8 + i / 10, c: 50.1 + i / 10, v: 10,
+  }));
+  check("demi-séance : fixing à 13:00", nyMinute(half[42].t), 780);
+  const sig = { ...base, detectedAt: HALF + 3 * STEP + 70_000 };
+  const c = measureOutcome({ signal: sig, horizon: "close", intraday: half, daily: [], now: HALF + 5 * DAY });
+  // entrée à l'ouverture de i=4 (50.4), sortie à la clôture du fixing (50.1 + 4.2 = 54.3)
+  check("close en demi-séance", [c.status, c.entryPrice, near(c.exitPrice, 54.3)], ["RESOLVED", 50.4, true]);
+  // sans la bougie de fixing (42 bougies, fin 13:00) : complète aussi, sortie sur 12:55
+  const c42 = measureOutcome({ signal: sig, horizon: "close", intraday: half.slice(0, 42), daily: [], now: HALF + 5 * DAY });
+  check("close en demi-séance sans fixing", [c42.status, near(c42.exitPrice, 54.2)], ["RESOLVED", true]);
+  // forme réelle de SPY ce jour-là : 12:50 et 12:55 manquantes → incomplète, jamais devinée
+  const holed = half.filter((_, i) => i !== 40 && i !== 41);
+  const ch = measureOutcome({ signal: sig, horizon: "close", intraday: holed, daily: [], now: HALF + 5 * DAY });
+  check("demi-séance trouée → INSUFFICIENT_DATA", ch.status, "INSUFFICIENT_DATA");
+  // flux d'une séance NORMALE coupé à 12:00 : toujours refusé
+  const cut = measureOutcome({ signal: sig, horizon: "close", intraday: half.slice(0, 30), daily: [], now: HALF + 5 * DAY });
+  check("flux coupé à 12:00 → INSUFFICIENT_DATA", cut.status, "INSUFFICIENT_DATA");
+}
+
 // --- Référence de marché : SPY synthétique = mêmes instants, prix 400 + i/5.
 // 15m next_open : entrée ouverture de i=4 (400.8), sortie clôture de i=6
 // (401.2 + 0.1 = 401.3) → (401.3/400.8 − 1)×100. Non signé : identique pour un PUT.

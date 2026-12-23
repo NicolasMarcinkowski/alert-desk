@@ -11,6 +11,8 @@ import {
   type ChannelsState,
 } from "@/components/settings/NotificationsPanel";
 import { TradingPanel } from "@/components/settings/TradingPanel";
+import { HealthPanel } from "@/components/settings/HealthPanel";
+import { getHealthSnapshot } from "@/lib/ops/health";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,7 @@ const TABS = [
   { key: "notifs", label: "Notifications" },
   { key: "trading", label: "Trading" },
   { key: "allowlist", label: "Allowlist" },
+  { key: "sante", label: "Santé" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -31,7 +34,10 @@ export default async function ReglagesPage({
   const session = await auth();
   const { tab: tabParam } = await searchParams;
   const tab: TabKey =
-    tabParam === "notifs" || tabParam === "trading" || tabParam === "allowlist"
+    tabParam === "notifs" ||
+    tabParam === "trading" ||
+    tabParam === "allowlist" ||
+    tabParam === "sante"
       ? tabParam
       : "connecteurs";
 
@@ -39,7 +45,7 @@ export default async function ReglagesPage({
     <div>
       <PageTitle
         title="Réglages"
-        subtitle="Connecteurs de plateformes · notifications · accès"
+        subtitle="Connecteurs de plateformes · notifications · accès · santé"
       />
 
       <div className="mb-5 flex gap-1 border-b border-edge">
@@ -64,6 +70,7 @@ export default async function ReglagesPage({
       {tab === "notifs" ? <NotifsTab userId={session!.user.id} /> : null}
       {tab === "trading" ? <TradingTab userId={session!.user.id} /> : null}
       {tab === "allowlist" ? <AllowlistTab /> : null}
+      {tab === "sante" ? <HealthTab /> : null}
     </div>
   );
 }
@@ -113,6 +120,11 @@ async function TradingTab({ userId }: { userId: string }) {
     select: { capital: true },
   });
   return <TradingPanel capital={user?.capital?.toString() ?? null} />;
+}
+
+async function HealthTab() {
+  const snapshot = await getHealthSnapshot();
+  return <HealthPanel snapshot={snapshot} />;
 }
 
 function AllowlistTab() {

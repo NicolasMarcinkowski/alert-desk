@@ -29,5 +29,18 @@ export function nyMinute(ms: number): number {
 
 export const SESSION_OPEN_MINUTE = 570;
 export const SESSION_CLOSE_MINUTE = 960;
-/** Fins de séance régulière possibles : 16:00, ou 13:00 les demi-séances. */
-export const SESSION_END_MINUTES: ReadonlySet<number> = new Set([960, 780]);
+/**
+ * Minutes NY auxquelles la DERNIÈRE bougie 5 min d'une séance peut se terminer :
+ *  - 960 (16:00) : séance normale, dernière bougie 15:55 ;
+ *  - 780 (13:00) : demi-séance, dernière bougie 12:55 ;
+ *  - 785 (13:05) : demi-séance où Yahoo ajoute une bougie horodatée 13:00 —
+ *    le fixing de clôture (constaté sur la séance du 27 nov. 2026).
+ * Un flux qui s'arrête ailleurs est tronqué, pas clos.
+ */
+export const SESSION_END_MINUTES: ReadonlySet<number> = new Set([960, 780, 785]);
+
+/**
+ * Nombres de bougies 5 min d'une séance complète : 78 (normale), 42 ou 43
+ * (demi-séance, sans ou avec la bougie de fixing de 13:00).
+ */
+export const COMPLETE_SESSION_BAR_COUNTS: ReadonlySet<number> = new Set([78, 42, 43]);

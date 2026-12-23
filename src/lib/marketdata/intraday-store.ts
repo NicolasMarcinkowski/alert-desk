@@ -12,6 +12,7 @@
 import { prisma } from "@/lib/db/client";
 import type { Bar } from "./bars";
 import { fetchIntradayBars, isStorableBar } from "./intraday-bars";
+import { COMPLETE_SESSION_BAR_COUNTS, nyDay } from "./ny-time";
 
 export const INTRADAY_RETENTION_DAYS = 730;
 const STEP_MS = 5 * 60_000;
@@ -115,7 +116,7 @@ export interface IntradayCoverage {
   symbol: string;
   bars: number;
   sessions: number;
-  /** Séances dont le nombre de bougies n'est ni 78 (complète) ni 42 (demi-séance). */
+  /** Séances dont le nombre de bougies n'est ni 78 (complète) ni 42/43 (demi-séance). */
   incompleteSessions: number;
   latest: Date | null;
 }
@@ -139,21 +140,24 @@ export async function intradayCoverage(
     FROM app.intraday_bars
     WHERE interval = '5m' AND t >= ${since}
     GROUP BY 1, 2`;
-  const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York",
-  }).format(now);
+  const today = nyDay(now);
+  // La fenêtre commence au milieu d'une journée : cette première séance est
+  // coupée par construction, elle ne doit pas passer pour incomplète.
+  const boundaryDay = nyDay(since.getTime());
   const bySymbol = new Map<string, IntradayCoverage>();
   for (const row of rows) {
     const cov =
       bySymbol.get(row.symbol) ??
       { symbol: row.symbol, bars: 0, sessions: 0, incompleteSessions: 0, latest: null };
-    const n = Number(row.n);
-    cov.bars += n;
     if (!cov.latest || row.latest > cov.latest) cov.latest = row.latest;
     const day = row.day.toISOString().slice(0, 10);
-    if (day !== today) {
-      cov.sessions++;
-      if (n !== 78 && n !== 42) cov.incompleteSessions++;
+    if (day !== boundaryDay) {
+      const n = Number(row.n);
+      cov.bars += n;
+      if (day !== today) {
+        cov.sessions++;
+        if (!COMPLETE_SESSION_BAR_COUNTS.has(n)) cov.incompleteSessions++;
+      }
     }
     bySymbol.set(row.symbol, cov);
   }

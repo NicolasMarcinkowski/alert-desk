@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/client";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 import { engineStatus } from "@/lib/engine/runtime";
+import { getHealthSnapshot } from "@/lib/ops/health";
 
 export async function GET(request: Request) {
   if (!validateAuthToken(request, "ADMIN_TOKEN")) return unauthorized();
@@ -24,6 +25,8 @@ export async function GET(request: Request) {
       counts: { accounts, executions, positions, roundTrips },
       lastSyncRun: lastRun,
       engine: engineStatus(),
+      // Crons NAS, Yahoo, chaîne d'options, bougies 5 min, issues de signaux
+      ops: await getHealthSnapshot(),
     });
   } catch (e) {
     return Response.json(

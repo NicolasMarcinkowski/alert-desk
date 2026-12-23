@@ -1,6 +1,7 @@
 import { runSetupsScan } from "@/lib/setups/scanner";
 import { isWithinCloseWindow } from "@/lib/setups/market-hours";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
+import { JOBS, recordCall, withHeartbeat } from "@/lib/ops/heartbeat";
 
 export const maxDuration = 300;
 
@@ -15,12 +16,19 @@ export async function GET(request: Request) {
 
   const force = new URL(request.url).searchParams.get("force") === "true";
   if (!force && !isWithinCloseWindow(new Date(), 25)) {
+    // L'appel est tracé même sans travail : il prouve que le cron NAS tourne.
+    await recordCall(JOBS.setups.key);
     return Response.json({
       skipped: true,
       reason: "hors fenêtre de clôture US",
     });
   }
 
-  const summary = await runSetupsScan();
+  const summary = await withHeartbeat(JOBS.setups.key, runSetupsScan, (s) => ({
+    signaux: s.created.length,
+    resolus: s.resolved.length,
+    ecartes: s.skips.length,
+    erreurs: s.errors.length,
+  }));
   return Response.json(summary);
 }

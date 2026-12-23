@@ -7,9 +7,10 @@
  *    journalières = séances closes (la bougie du jour NY courant est ignorée) ;
  *  - horizons intraday (15m, 1h) : sortie à la clôture de la bougie qui se
  *    termine à entrée + H, MÊME séance NY obligatoire (sinon INSUFFICIENT_DATA) ;
- *  - "close" : clôture de la DERNIÈRE bougie de la séance d'entrée (fin à 16:00
- *    ou 13:00 NY — un flux tronqué n'est jamais pris pour une clôture), mesurée
- *    une fois la séance passée ;
+ *  - "close" : clôture de la DERNIÈRE bougie de la séance d'entrée (fin à 16:00,
+ *    ou 13:00 / 13:05 NY les demi-séances — voir SESSION_END_MINUTES ; un flux
+ *    tronqué n'est jamais pris pour une clôture), mesurée une fois la séance
+ *    passée ;
  *  - 1d / 5d / 20d : clôture de la N-ième séance après la séance d'entrée ;
  *  - chemin des excursions = bougies 5 min de l'entrée à la fin de la séance
  *    d'entrée, PUIS bougies journalières des séances suivantes. Jamais la
