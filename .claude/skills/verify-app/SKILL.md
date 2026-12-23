@@ -41,6 +41,22 @@ Délègue de préférence à l'agent `e2e-verifier` (il connaît la méthode). S
 | S4 | `GET /setups` sans session | 307 → /login |
 | S5 | `GET /api/cron/nightly` avec token | la réponse contient `optionsSnapshots` {captured, failed} |
 
+## Labo, rejeu et santé (après toute évolution de lib/outcomes, lib/radar, lib/marketdata ou lib/ops)
+
+Sur build prod avec le radar coupé : `yarn build && RADAR_DISABLED=1 npx next start -p 3004`.
+
+| # | Action | Attendu |
+|---|--------|---------|
+| L1 | `POST /api/admin/backfill-intraday` sans token, puis avec `{"range":"10y"}` | 401, puis 400 |
+| L2 | Avec token, corps `{}` | `failed: 0`, ~4 600 bougies par titre ; un 2ᵉ appel renvoie `stored: 0` (idempotence) |
+| L3 | `POST /api/admin/radar-backfill` avec `{"symbols":["ZZZZ"]}`, puis `{}` | 400, puis `{signals, created = 6 × signals, resolution.errors = []}` |
+| L4 | Re-POST du rejeu | `created: 0`, aucune ligne RESOLVED modifiée (même `sum(net_return_pct)`, même `max(updated_at)`) |
+| L5 | psql, invariants de mesure (tous à 0) : net ≠ brut − coûts ; MFE ou MAE < 0 ; brut > MFE ou −brut > MAE en intraday ; `entry_at < detected_at` ; sortie intraday un autre jour NY | 0 partout ; `radar_signals` inchangée |
+| L6 | `GET /api/cron/setups` hors fenêtre puis `?force=true` | `job_heartbeats` : appel tracé, puis succès + durée + compteurs ; un setup créé apparaît en 6 lignes `signal_outcomes` source SETUPS |
+| L7 | `GET /api/admin/health` avec token | `ops.yahoo.rateLimited = 0` et identité `alert-desk`, `ops.optionsChain.lastOkAt` non nul après L6, `ops.intraday`, `ops.jobs` |
+
+Si Yahoo renvoie « source indisponible » partout : sonder l'identité avant de soupçonner l'IP (`node` + `fetch` avec et sans `User-Agent`), le quota est par IP **et** par User-Agent.
+
 ## Après
 
 - Supprime toute route `tmp-*` créée pour le test, kill les serveurs que TU as lancés.
