@@ -42,6 +42,11 @@ const icons = {
       <path d="M13.7 21a2 2 0 01-3.4 0" />
     </svg>
   ),
+  "/opportunites": (
+    <svg {...iconProps}>
+      <path d="M2 12h5l3-9 4 18 3-9h5" />
+    </svg>
+  ),
   "/radar": (
     <svg {...iconProps}>
       <circle cx="12" cy="12" r="9" />

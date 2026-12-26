@@ -22,6 +22,8 @@ export interface Quote {
   ts: number;
   /** true = donnée différée (Yahoo ~15 min, etc.) */
   delayed: boolean;
+  /** Transaction reçue par WebSocket, hors amorçage REST. */
+  websocket?: boolean;
   source: string;
 }
 

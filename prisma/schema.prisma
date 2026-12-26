@@ -25,6 +25,9 @@ datasource db {
 
 model User {
   radarSubscription RadarSubscription?
+  opportunities Opportunity[]
+  opportunityAlerts Boolean @default(false) @map("opportunity_alerts")
+  opportunityTelegram Boolean @default(false) @map("opportunity_telegram")
   id            String    @id @default(uuid())
   name          String?
   email         String?   @unique
@@ -884,6 +887,7 @@ model IntradayBar {
 enum OutcomeSource {
   RADAR
   SETUPS
+  OPPORTUNITY
 
   @@schema("app")
 }
@@ -1007,5 +1011,37 @@ model RuleStudyRecord {
   payload    Json
 
   @@map("rule_studies")
+  @@schema("app")
+}
+
+/// Seules les cassures publiques (userId null) alimentent le laboratoire partagé.
+model Opportunity {
+  id              String   @id
+  userId          String?  @map("user_id")
+  user            User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  symbol          String
+  direction       Int
+  strategyVersion Int      @map("strategy_version")
+  detectedAt      DateTime @map("detected_at")
+  tickAt          DateTime @map("tick_at")
+  price           Decimal  @db.Decimal(18, 6)
+  level           Decimal  @db.Decimal(18, 6)
+  context         Json
+  filterPassed    Boolean? @map("filter_passed")
+  analysisState   String   @map("analysis_state")
+  analysis        Json?
+  analyzedAt      DateTime? @map("analyzed_at")
+  checkedAt       DateTime? @map("checked_at")
+  checkedPrice    Decimal? @map("checked_price") @db.Decimal(18, 6)
+  held            Boolean?
+  @@index([userId, detectedAt])
+  @@map("opportunities")
+  @@schema("app")
+}
+
+model OpportunityBudget {
+  month String @id
+  calls Int
+  @@map("opportunity_budget")
   @@schema("app")
 }

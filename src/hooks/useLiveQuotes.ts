@@ -57,6 +57,7 @@ function acquire(listener: Listener): () => void {
       };
       notify();
     });
+    es.addEventListener("opportunity", () => window.dispatchEvent(new Event("opportunity")));
     es.onopen = () => {
       shared.connected = true;
       notify();

@@ -18,7 +18,7 @@ export const DEFAULT_COST_BPS = 10;
 export const HORIZONS = ["15m", "1h", "close", "1d", "5d", "20d"] as const;
 export type OutcomeHorizon = (typeof HORIZONS)[number];
 
-export type OutcomeSourceKey = "RADAR" | "SETUPS";
+export type OutcomeSourceKey = "RADAR" | "SETUPS" | "OPPORTUNITY";
 
 /**
  * LIVE = signal observé en production ; BACKFILL = signal rejoué a posteriori

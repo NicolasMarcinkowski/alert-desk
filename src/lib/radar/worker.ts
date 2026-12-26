@@ -207,7 +207,7 @@ export function startRadar() {
         await new Promise((resolve) => setTimeout(resolve, 1500));
       }
       const summary = await resolvePendingOutcomes(Date.now(), {
-        source: "RADAR",
+        source: ["RADAR", "OPPORTUNITY"],
         horizons: ["15m", "1h"],
       });
       if (summary.errors.length)

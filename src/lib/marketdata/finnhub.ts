@@ -111,6 +111,7 @@ export class FinnhubProvider implements MarketDataProvider {
               symbol: t.s,
               last: t.p,
               ts: t.t,
+              websocket: true,
               delayed: false,
               source: this.name,
             });

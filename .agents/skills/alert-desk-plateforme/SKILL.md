@@ -41,3 +41,5 @@ Distinguer erreur HTTP locale, refus du fournisseur et erreur métier XML. Lire 
 Voir [les livraisons repères](references/livraisons.md) pour raconter ce qui a changé. Donner un résultat observable et la prochaine vérification utile. Éviter les annonces de mise en service fondées uniquement sur le dépôt.
 
 La page /classement lit getRuleStudies(). Les études validées apparaissent en tête. L’accueil présente les niveaux figés au signal et sa preuve historique. La navigation Plus donne accès aux outils secondaires, dont le Radar intrajournalier et le Laboratoire.
+
+Pour /opportunites, consulter docs/opportunites.md et src/lib/opportunities/. Vérifier FINNHUB_API_KEY, les places WebSocket libres, les transactions de moins de cinq secondes, la couverture de l’ouverture et les préférences individuelles. Les alertes personnelles restent privées. Telegram attend le contrôle de la cassure à une minute et le filtre local. L’IA facultative utilise OPPORTUNITIES_OPENAI_KEY et ne décide d’aucune livraison.

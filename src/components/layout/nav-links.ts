@@ -7,6 +7,7 @@ export const MAIN = [
   { href: "/alertes", label: "Alertes" },
 ] as const;
 export const MORE = [
+  { href: "/opportunites", label: "Opportunités" },
   { href: "/radar", label: "Radar" },
   { href: "/labo", label: "Laboratoire" },
   { href: "/options", label: "Options" },

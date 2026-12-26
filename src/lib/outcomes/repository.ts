@@ -48,6 +48,8 @@ export async function spyDailyBars(): Promise<Bar[] | null> {
 export interface RegisterOptions {
   /** LIVE par défaut ; BACKFILL pour un rejeu historique. */
   origin?: OutcomeOriginKey;
+  horizons?: readonly (typeof HORIZONS)[number][];
+  tx?: Prisma.TransactionClient;
 }
 
 /**
@@ -67,7 +69,7 @@ export async function registerSignals(
     const regime = spyDaily ? classifyRegime(spyDaily, input.detectedAt) : "UNKNOWN";
     const level = input.entry.kind === "level_cross" ? input.entry.level : null;
     const windowDays = input.entry.kind === "level_cross" ? input.entry.windowDays : 0;
-    return HORIZONS.map((horizon) => ({
+    return (options.horizons ?? HORIZONS).map((horizon) => ({
       source: input.source,
       origin,
       signalId: input.signalId,
@@ -88,7 +90,7 @@ export async function registerSignals(
   });
   let created = 0;
   for (let i = 0; i < data.length; i += INSERT_CHUNK) {
-    const result = await prisma.signalOutcome.createMany({
+    const result = await (options.tx ?? prisma).signalOutcome.createMany({
       data: data.slice(i, i + INSERT_CHUNK),
       skipDuplicates: true,
     });
@@ -115,7 +117,7 @@ export interface ResolveSummary {
 }
 
 export interface ResolveOptions {
-  source?: "RADAR" | "SETUPS";
+  source?: SignalInput["source"] | readonly SignalInput["source"][];
   origin?: OutcomeOriginKey;
   horizons?: readonly string[];
 }
@@ -154,7 +156,7 @@ export async function resolvePendingOutcomes(
     where: {
       status: "PENDING",
       executionVersion: EXECUTION_VERSION,
-      ...(options.source ? { source: options.source } : {}),
+      ...(options.source ? { source: typeof options.source === "string" ? options.source : { in: [...options.source] } } : {}),
       ...(options.origin ? { origin: options.origin } : {}),
       ...(options.horizons ? { horizon: { in: [...options.horizons] } } : {}),
     },

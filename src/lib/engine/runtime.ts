@@ -25,6 +25,7 @@ import {
   type EvaluatorPosition,
 } from "./alert-evaluator";
 import { getUserSymbolKeys } from "./user-symbols";
+import { extraSlots, observeTrade } from "@/lib/opportunities/worker";
 import { sseHub } from "./sse-hub";
 
 const REFRESH_SUBSCRIPTIONS_MS = 60_000;
@@ -200,15 +201,16 @@ async function refreshSubscriptions(): Promise<void> {
     const wsCandidates = finnhub
       ? subs.filter((r) => finnhub.supports(r)).slice(0, WS_SLOTS)
       : [];
-    const wsSymbols = wsCandidates.map((r) => r.symbol);
+    const streamRefs = finnhub ? [...wsCandidates, ...extraSlots(wsCandidates, WS_SLOTS)] : [];
+    const wsSymbols = streamRefs.map((r) => r.symbol);
 
     const wsChanged =
       JSON.stringify(wsSymbols) !== JSON.stringify(s.wsSymbols);
     if (wsChanged) {
       s.wsUnsubscribe?.();
       s.wsUnsubscribe =
-        finnhub && wsCandidates.length > 0
-          ? finnhub.subscribe(wsCandidates, onQuote)
+        finnhub && streamRefs.length > 0
+          ? finnhub.subscribe(streamRefs, onQuote)
           : null;
       s.wsSymbols = wsSymbols;
       // Oublie les symboles retirés ; les nouveaux devront re-prouver un tick.
@@ -275,6 +277,7 @@ export function startEngine(): void {
   quoteCache.removeAllListeners("quote");
   quoteCache.on("quote", (q: Quote) => {
     s.tickBuffer.set(q.symbol, q);
+    if (q.websocket) observeTrade(q);
     evaluateQuote(q);
   });
 

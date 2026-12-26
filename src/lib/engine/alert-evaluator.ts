@@ -30,6 +30,7 @@ import { getBars } from "@/lib/marketdata/bar-cache";
 import { closesWithLive, completedBars } from "@/lib/marketdata/bar-series";
 import { rsi, sma, highest, lowest } from "@/lib/indicators";
 import { getCachedAnalysis } from "@/lib/marketdata/options-chain";
+import { personalSnapshot, recordPersonal } from "@/lib/opportunities/worker";
 import { sseHub } from "./sse-hub";
 
 /** Types d'alerte basés sur l'analyse de bougies (palier 1). */
@@ -59,6 +60,7 @@ export function isOptionType(type: AlertRuleType): boolean {
 }
 
 interface IndicatorParams {
+  managedBy?: string;
   period?: number;
   fast?: number;
   slow?: number;
@@ -376,7 +378,11 @@ function buildMessage(rule: RuleRuntime, value: number): string {
   }
 }
 
-async function fire(rule: RuleRuntime, value: number): Promise<void> {
+async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<void> {
+  const candidate = !rule.params.managedBy &&
+    (rule.type === "PRICE_ABOVE" || rule.type === "PRICE_BELOW")
+    ? personalSnapshot(quote, rule.type === "PRICE_ABOVE" ? 1 : -1, rule.threshold)
+    : null;
   const rearmAt = new Date(Date.now() + rule.cooldownSeconds * 1000);
   const res = await prisma.alertRule.updateMany({
     where: { id: rule.id, state: "ARMED" },
@@ -421,6 +427,12 @@ async function fire(rule: RuleRuntime, value: number): Promise<void> {
     state().recrossSeen.delete(rule.id);
   }
 
+  if (candidate) {
+    void recordPersonal(rule.userId, event.id, candidate).catch(() =>
+      console.warn("[opportunités] analyse privée indisponible")
+    );
+  }
+
   const deliveries = await dispatchToUser(
     rule.userId,
     { telegram: rule.notifyTelegram, discord: rule.notifyDiscord },
@@ -438,7 +450,7 @@ async function evaluateRule(rule: RuleRuntime, quote: Quote): Promise<void> {
   const { value, condition } = result;
 
   if (rule.state === "ARMED") {
-    if (condition) await fire(rule, value);
+    if (condition) await fire(rule, value, quote);
     return;
   }
 
