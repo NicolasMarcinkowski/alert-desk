@@ -43,6 +43,21 @@ Dans Client Portal IBKR → *Performance & Reports* → *Flex Queries* :
   - toutes les 15 min, lun–ven 15h–22h30 (Paris) : `curl -H "Authorization: Bearer $CRON_SECRET" https://<domaine>/api/cron/intraday`
   - une fois par nuit vers 08h00 (Paris) : `curl -H "Authorization: Bearer $CRON_SECRET" https://<domaine>/api/cron/nightly`
 
+### Sonde de santé Docker
+
+La sonde du conteneur `app` interroge `http://127.0.0.1:3000/login`, comme le workflow. Jamais `localhost` : dans l'image il se résout d'abord en `::1`, où Next n'écoute pas, et Docker affiche `unhealthy` sur un site qui répond.
+
+Le `docker-compose.prod.yaml` du NAS n'est pas livré par le workflow. Pour y reporter cette seule ligne sans toucher aux réglages locaux (sauvegarde horodatée, validation Compose, seul `app` recréé avec les fichiers de la passerelle IBKR et du lanceur IA s'ils sont en service) :
+
+```bash
+ssh <nas> 'cd /volume1/docker/alert-desk && sh -s status' < scripts/healthcheck-ipv4.sh   # lecture seule
+ssh <nas> 'cd /volume1/docker/alert-desk && sh -s apply' < scripts/healthcheck-ipv4.sh    # corrige et attend 3 contrôles réussis
+ssh <nas> 'cd /volume1/docker/alert-desk && sh -s rollback' < scripts/healthcheck-ipv4.sh # remet la sauvegarde
+curl -sS -o /dev/null -w '%{http_code}\n' https://<domaine>/login                        # 200 attendu
+```
+
+Essai hors ligne du script (faux docker) : `node test/check-healthcheck.mjs`.
+
 ### Sauvegarde Postgres (indispensable)
 
 Les annotations du journal (stratégie/tags/notes/note) et les ordres saisis

@@ -23,9 +23,12 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      # /login est public (voir proxy.ts) et rendu par Next → l'app répond
+      # /login est public (voir proxy.ts) et rendu par Next → l'app répond.
+      # 127.0.0.1 et non localhost : dans l'image, localhost se résout d'abord
+      # en ::1 alors que Next n'écoute qu'en IPv4 (HOSTNAME=0.0.0.0) — la sonde
+      # échouait sur un site qui répondait. Même adresse que deploy.yml.
       test:
-        ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3000/login || exit 1"]
+        ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/login || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

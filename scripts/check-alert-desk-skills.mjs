@@ -25,7 +25,7 @@ const topics = {
     /radar|marketdata|\/indicators\/|instrumentation\.ts|\/notify\/|\/setups\/|schema\.prisma/i,
   options: /option|black-scholes|iv-rank|\/setups\/|\/occ\.ts/i,
   deploiement:
-    /^(\.github\/workflows\/|infra\/|prisma\/|Dockerfile|docker-compose|\.dockerignore|\.env\.example|package\.json|yarn\.lock|scripts\/(backup|restore))/,
+    /^(\.github\/workflows\/|infra\/|prisma\/|Dockerfile|docker-compose|\.dockerignore|\.env\.example|package\.json|yarn\.lock|scripts\/(backup|restore|healthcheck))/,
   amelioration:
     /^(test\/|(?:AGENTS|CLAUDE)\.md|docs\/opportunites|scripts\/check-alert-desk-skills|\.agents\/skills\/|src\/lib\/(radar|setups|options|opportunities|indicators)\/)/,
 };
