@@ -1,11 +1,70 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { ActionStatus, SaveButton, type Feedback } from "@/components/ui/SaveButton";
+import { Stamp } from "@/components/ui/Stamp";
 
 export interface ChannelsState {
   telegram: { configured: boolean; botConfigured: boolean };
   discord: { configured: boolean };
+}
+
+type Channel = keyof ChannelsState;
+type Setting = "morningBrief" | "aiIdeas";
+type Action = Channel | Setting | "test";
+
+const labels = {
+  telegram: "Telegram",
+  discord: "Discord",
+  morningBrief: "Brief du matin",
+  aiIdeas: "Idées IA à l’essai",
+};
+
+function ChannelForm({
+  channel, configured, busy, feedback, onEdit, onSave, children,
+}: {
+  channel: Channel;
+  configured: boolean;
+  busy: boolean;
+  feedback: Feedback | null;
+  onEdit: () => void;
+  onSave: (value: string) => Promise<boolean>;
+  children: ReactNode;
+}) {
+  const [value, setValue] = useState("");
+  const name = labels[channel];
+  const field = channel === "telegram" ? "Chat ID" : "URL du webhook";
+  const placeholder = channel === "telegram" ? "Chat ID (ex. 123456789)" : "https://discord.com/api/webhooks/…";
+
+  return (
+    <form
+      className="rounded-xl border border-edge bg-surface p-4"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const trimmed = value.trim();
+        if (!busy && trimmed && await onSave(trimmed === "-" ? "" : trimmed)) setValue("");
+      }}
+    >
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">{name}</h3>
+        {configured && <Stamp tone="accent">Configuré</Stamp>}
+      </div>
+      <p className="mb-3 text-xs text-ink-soft">{children}</p>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input
+          aria-label={`${field} ${name}`}
+          value={value}
+          onChange={(event) => { setValue(event.target.value); onEdit(); }}
+          disabled={feedback?.kind === "pending"}
+          placeholder={configured ? "•••••• (remplacer, ou « - » pour supprimer)" : placeholder}
+          className="min-w-0 flex-1 rounded-lg border border-edge bg-surface-2 px-3 py-2 text-sm outline-none focus:border-accent/60"
+        />
+        <SaveButton disabled={busy || !value.trim()} feedback={feedback} />
+      </div>
+      <ActionStatus feedback={feedback?.kind === "error" ? feedback : null} />
+    </form>
+  );
 }
 
 export function NotificationsPanel({
@@ -17,230 +76,149 @@ export function NotificationsPanel({
   channels: ChannelsState;
   morningBrief: boolean;
   aiIdeas: boolean;
-  /** Un modèle est branché : clé d'API sur le serveur, ou lanceur externe déjà passé */
   ideasAvailable: boolean;
 }) {
   const router = useRouter();
-  const [telegramChatId, setTelegramChatId] = useState("");
-  const [discordWebhookUrl, setDiscordWebhookUrl] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{
-    kind: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [result, setResult] = useState<(Feedback & { action: Action }) | null>(null);
+  const [settings, setSettings] = useState({ morningBrief, aiIdeas });
+  const busy = result?.kind === "pending";
+  const feedback = (action: Action) => result?.action === action ? result : null;
 
-  async function save(payload: Record<string, string>) {
-    setBusy("save");
-    setMessage(null);
-    const res = await fetch("/api/notifications/channels", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    setMessage(
-      res.ok
-        ? { kind: "ok", text: "Canal enregistré (chiffré en base)." }
-        : { kind: "error", text: data.error ?? `Erreur HTTP ${res.status}` }
-    );
-    setBusy(null);
-    setTelegramChatId("");
-    setDiscordWebhookUrl("");
-    router.refresh();
-  }
-
-  async function test() {
-    setBusy("test");
-    setMessage(null);
-    const res = await fetch("/api/notifications/test", { method: "POST" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setMessage({ kind: "error", text: data.error ?? "Erreur de test" });
-    } else {
-      const parts = Object.entries(
-        (data.deliveries ?? {}) as Record<string, { ok: boolean; error?: string }>
-      ).map(([channel, r]) =>
-        r.ok ? `${channel} : reçu ✓` : `${channel} : échec (${r.error})`
-      );
-      const allOk = parts.every((p) => p.includes("✓"));
-      setMessage({
-        kind: allOk ? "ok" : "error",
-        text: parts.join(" · ") || "aucun canal",
-      });
-    }
-    setBusy(null);
-  }
-
-  async function toggle(setting: "morningBrief" | "aiIdeas", enabled: boolean) {
-    setBusy(setting);
-    setMessage(null);
+  async function perform(action: Action, request: () => Promise<Feedback>) {
+    if (busy) return false;
+    setResult({ action, kind: "pending", text: action === "test" ? "Envoi du test…" : "Enregistrement…" });
     try {
+      const outcome = await request();
+      setResult({ action, ...outcome });
+      if (outcome.kind === "ok" && action !== "test") router.refresh();
+      return outcome.kind === "ok";
+    } catch {
+      setResult({ action, kind: "error", text: "Erreur réseau. Vérifie ta connexion et réessaie." });
+      return false;
+    }
+  }
+
+  function save(channel: Channel, value: string) {
+    return perform(channel, async () => {
+      const key = channel === "telegram" ? "telegramChatId" : "discordWebhookUrl";
+      const res = await fetch("/api/notifications/channels", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [key]: value }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.ok !== true) {
+        return { kind: "error", text: data?.error ?? "Enregistrement non confirmé. Réessaie." };
+      }
+      return { kind: "ok", text: value ? "Enregistré" : "Supprimé" };
+    });
+  }
+
+  function toggle(setting: Setting, enabled: boolean) {
+    return perform(setting, async () => {
       const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ [setting]: enabled }),
       });
-      if (!res.ok) setMessage({ kind: "error", text: `Erreur HTTP ${res.status}` });
-      else router.refresh();
-    } catch {
-      setMessage({ kind: "error", text: "Erreur réseau — réessaie." });
-    } finally {
-      setBusy(null);
-    }
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.[setting] !== enabled) {
+        return { kind: "error", text: data?.error ?? "Modification non confirmée. Réessaie." };
+      }
+      setSettings((prev) => ({ ...prev, [setting]: enabled }));
+      const state = enabled ? "activé" : "désactivé";
+      return { kind: "ok", text: `${labels[setting]} ${state}${setting === "aiIdeas" ? "es" : ""}` };
+    });
   }
 
-  const inputClass =
-    "w-full rounded-lg border border-edge bg-surface-2 px-3 py-2 text-sm outline-none focus:border-accent/60";
+  function test() {
+    return perform("test", async () => {
+      const res = await fetch("/api/notifications/test", { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) return { kind: "error", text: data?.error ?? "Échec du test." };
+      const deliveries = Object.entries(
+        (data?.deliveries ?? {}) as Record<string, { ok: boolean; error?: string }>
+      );
+      if (!deliveries.length) return { kind: "error", text: "Aucun envoi confirmé." };
+      return {
+        kind: deliveries.every(([, delivery]) => delivery.ok) ? "ok" : "error",
+        text: deliveries.map(([name, delivery]) =>
+          delivery.ok ? `${name} ✓` : `${name} en échec (${delivery.error ?? "réessaie"})`
+        ).join(" · "),
+      };
+    });
+  }
 
   return (
     <div className="flex flex-col gap-4">
-      {message && (
-        <p
-          className={`rounded-lg border px-3 py-2 text-sm ${
-            message.kind === "ok"
-              ? "border-gain/30 bg-gain/10 text-gain"
-              : "border-loss/30 bg-loss/10 text-loss"
-          }`}
+      {(["telegram", "discord"] as const).map((channel) => (
+        <ChannelForm
+          key={channel}
+          channel={channel}
+          configured={channels[channel].configured}
+          busy={busy}
+          feedback={feedback(channel)}
+          onEdit={() => { if (feedback(channel)) setResult(null); }}
+          onSave={(value) => save(channel, value)}
         >
-          {message.text}
-        </p>
-      )}
-
-      <div className="rounded-xl border border-edge bg-surface p-4">
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-semibold">Telegram</h3>
-          {channels.telegram.configured && (
-            <span className="rounded border border-gain/30 bg-gain/10 px-1.5 py-px text-[10px] font-semibold text-gain">
-              Configuré
-            </span>
+          {channel === "telegram" ? (
+            <>
+              Crée un bot via @BotFather, configure son jeton sur le serveur et démarre une
+              conversation avec lui. Renseigne ensuite ton chat ID (via @userinfobot).
+              {!channels.telegram.botConfigured && (
+                <span className="mt-1 block text-warn">TELEGRAM_BOT_TOKEN absent du .env</span>
+              )}
+            </>
+          ) : (
+            <>Paramètres du salon → Intégrations → Webhooks → copier l’URL.</>
           )}
-          {!channels.telegram.botConfigured && (
-            <span className="rounded border border-warn/30 bg-warn/10 px-1.5 py-px text-[10px] font-semibold text-warn">
-              TELEGRAM_BOT_TOKEN absent du .env
-            </span>
-          )}
-        </div>
-        <p className="mb-3 text-xs text-ink-mute">
-          Crée un bot via @BotFather, mets son token dans le .env du serveur,
-          démarre une conversation avec lui, puis renseigne ton chat id
-          (récupérable via @userinfobot).
-        </p>
-        <div className="flex gap-2">
-          <input
-            value={telegramChatId}
-            onChange={(e) => setTelegramChatId(e.target.value)}
-            placeholder={
-              channels.telegram.configured
-                ? "•••••• (remplacer, ou « - » pour supprimer)"
-                : "Chat ID (ex. 123456789)"
-            }
-            className={inputClass}
-          />
-          <button
-            disabled={busy !== null || !telegramChatId.trim()}
-            onClick={() =>
-              save({
-                telegramChatId:
-                  telegramChatId.trim() === "-" ? "" : telegramChatId.trim(),
-              })
-            }
-            className="cursor-pointer whitespace-nowrap rounded-lg bg-accent/15 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
-          >
-            Enregistrer
-          </button>
-        </div>
-      </div>
+        </ChannelForm>
+      ))}
 
-      <div className="rounded-xl border border-edge bg-surface p-4">
-        <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-semibold">Discord</h3>
-          {channels.discord.configured && (
-            <span className="rounded border border-gain/30 bg-gain/10 px-1.5 py-px text-[10px] font-semibold text-gain">
-              Configuré
-            </span>
-          )}
-        </div>
-        <p className="mb-3 text-xs text-ink-mute">
-          Paramètres du salon → Intégrations → Webhooks → copier l&apos;URL.
-        </p>
-        <div className="flex gap-2">
-          <input
-            value={discordWebhookUrl}
-            onChange={(e) => setDiscordWebhookUrl(e.target.value)}
-            placeholder={
-              channels.discord.configured
-                ? "•••••• (remplacer, ou « - » pour supprimer)"
-                : "https://discord.com/api/webhooks/…"
-            }
-            className={inputClass}
-          />
-          <button
-            disabled={busy !== null || !discordWebhookUrl.trim()}
-            onClick={() =>
-              save({
-                discordWebhookUrl:
-                  discordWebhookUrl.trim() === "-"
-                    ? ""
-                    : discordWebhookUrl.trim(),
-              })
-            }
-            className="cursor-pointer whitespace-nowrap rounded-lg bg-accent/15 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
-          >
-            Enregistrer
-          </button>
-        </div>
-      </div>
+      {(["morningBrief", "aiIdeas"] as const).map((setting) => {
+        const pending = feedback(setting)?.kind === "pending";
+        return (
+          <div key={setting} className="rounded-xl border border-edge bg-surface p-4">
+            <label className="flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                checked={pending ? !settings[setting] : settings[setting]}
+                aria-busy={pending}
+                disabled={busy}
+                onChange={(event) => toggle(setting, event.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-accent"
+              />
+              <span>
+                <span className="text-sm font-semibold">{labels[setting]}</span>
+                <span className="mt-0.5 block text-xs text-ink-soft">
+                  {setting === "morningBrief" ? (
+                    <>À 8 h 45, heure de New York, les jours de séance, un message résume les plans
+                      ouverts, les échéances proches et le risque engagé. Aucun envoi sans actualité.</>
+                  ) : (
+                    <>Chaque matin, Claude et Codex proposent chacun au plus trois entrées
+                      conditionnelles. Tu reçois une alerte quand le niveau d’entrée est franchi.
+                      Les résultats sont mesurés dans Signaux › Idées IA. Aucun avantage prouvé.
+                      {!ideasAvailable && " Aucune analyse enregistrée pour le moment."}</>
+                  )}
+                </span>
+              </span>
+            </label>
+            <ActionStatus feedback={feedback(setting)} />
+          </div>
+        );
+      })}
 
-      <div className="rounded-xl border border-edge bg-surface p-4">
-        <label className="flex cursor-pointer items-start gap-3">
-          <input
-            type="checkbox"
-            checked={morningBrief}
-            disabled={busy !== null}
-            onChange={(e) => toggle("morningBrief", e.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            <span className="text-sm font-semibold">Brief du matin</span>
-            <span className="mt-0.5 block text-xs text-ink-mute">
-              Un message à 8 h 45, heure de New York, les jours de séance :
-              plans ouverts, échéances proches, risque engagé. Rien n&apos;est
-              envoyé s&apos;il n&apos;y a rien à dire.
-            </span>
-          </span>
-        </label>
+      <div>
+        <button
+          type="button"
+          onClick={test}
+          disabled={busy}
+          className="cursor-pointer rounded-lg border border-edge bg-surface-2 px-4 py-2 text-sm font-medium hover:border-accent/50 disabled:opacity-50"
+        >
+          Envoyer un message de test
+        </button>
+        <ActionStatus feedback={feedback("test")} />
       </div>
-
-      <div className="rounded-xl border border-edge bg-surface p-4">
-        <label className="flex cursor-pointer items-start gap-3">
-          <input
-            type="checkbox"
-            checked={aiIdeas}
-            disabled={busy !== null}
-            onChange={(e) => toggle("aiIdeas", e.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            <span className="text-sm font-semibold">Idées IA à l&apos;essai</span>
-            <span className="mt-0.5 block text-xs text-ink-mute">
-              Chaque matin, Claude et Codex proposent chacun au plus trois entrées
-              conditionnelles ; tu reçois une alerte quand le niveau d&apos;entrée
-              est franchi. Aucun avantage prouvé : résultats mesurés dans Signaux ›
-              Idées IA.
-              {!ideasAvailable &&
-                " Aucun modèle n'est branché pour l'instant : aucune idée ne sera produite."}
-            </span>
-          </span>
-        </label>
-      </div>
-
-      <button
-        onClick={test}
-        disabled={busy !== null}
-        className="cursor-pointer self-start rounded-lg border border-edge bg-surface-2 px-4 py-2 text-sm font-medium hover:border-accent/50 disabled:opacity-50"
-      >
-        {busy === "test" ? "Envoi…" : "Envoyer un message de test"}
-      </button>
     </div>
   );
 }

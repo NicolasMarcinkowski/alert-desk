@@ -12,6 +12,7 @@ import {
 import { Card } from "@/components/ui/Card";
 import { FreshnessBadge, type Freshness } from "@/components/ui/FreshnessBadge";
 import { Refresh } from "./refresh";
+import { RadarNotifications } from "./RadarNotifications";
 
 export const dynamic = "force-dynamic";
 const frames = [
@@ -279,28 +280,14 @@ export default async function Radar({
         title="Notifications du radar"
         subtitle="Un message par signal. Aucun ordre transmis."
       >
-        <form
-          action={subscribe}
-          className="flex flex-wrap items-center gap-5 text-sm"
-        >
-          {(["telegram", "discord"] as const).map((name) => (
-            <label key={name} className="flex items-center gap-2 capitalize">
-              <input
-                type="checkbox"
-                name={name}
-                defaultChecked={prefs?.[name] ?? false}
-                disabled={!channels.some((c) => c.type === name.toUpperCase())}
-              />
-              {name}
-            </label>
-          ))}
-          <button className="cursor-pointer rounded-lg bg-accent px-4 py-2 font-semibold text-bg">
-            Enregistrer
-          </button>
-          <Link href="/reglages?tab=notifs" className="text-accent">
-            Configurer les canaux →
-          </Link>
-        </form>
+        <RadarNotifications
+          preferences={{ telegram: prefs?.telegram ?? false, discord: prefs?.discord ?? false }}
+          available={{
+            telegram: channels.some((c) => c.type === "TELEGRAM"),
+            discord: channels.some((c) => c.type === "DISCORD"),
+          }}
+          subscribeAction={subscribe}
+        />
       </Card>
     </div>
   );
