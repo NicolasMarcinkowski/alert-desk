@@ -12,6 +12,7 @@ import {
 } from "@/lib/marketdata/intraday-store";
 import { optionsChainStatus } from "@/lib/marketdata/options-chain";
 import { yahooStatus, type YahooStatus } from "@/lib/marketdata/yahoo-chart";
+import { getIdeasProviders, type IdeasProvidersView } from "@/lib/ideas/provider-status";
 import { symbols as RADAR_SYMBOLS } from "@/lib/radar/patterns";
 import { radarEnabled } from "@/lib/radar/worker";
 import { JOBS } from "./heartbeat";
@@ -51,17 +52,20 @@ export interface HealthSnapshot {
   outcomes: { origin: string; status: string; count: number }[];
   yahoo: YahooStatus;
   optionsChain: ReturnType<typeof optionsChainStatus>;
+  /** Idées IA : état de chaque fournisseur et prochain créneau */
+  ideas: IdeasProvidersView;
 }
 
 const COVERAGE_DAYS = 30;
 
 export async function getHealthSnapshot(now = Date.now()): Promise<HealthSnapshot> {
-  const [heartbeats, scans, signals, coverage, outcomes] = await Promise.all([
+  const [heartbeats, scans, signals, coverage, outcomes, ideas] = await Promise.all([
     prisma.jobHeartbeat.findMany(),
     prisma.radarScan.aggregate({ _count: true, _max: { updated: true } }),
     prisma.radarSignal.count(),
     intradayCoverage(COVERAGE_DAYS, now),
     prisma.signalOutcome.groupBy({ by: ["origin", "status"], _count: true }),
+    getIdeasProviders(now),
   ]);
 
   const jobs: JobHealth[] = Object.values(JOBS).map(({ key, label }) => {
@@ -115,5 +119,6 @@ export async function getHealthSnapshot(now = Date.now()): Promise<HealthSnapsho
       .sort((a, b) => a.origin.localeCompare(b.origin) || a.status.localeCompare(b.status)),
     yahoo: yahooStatus(now),
     optionsChain: optionsChainStatus(),
+    ideas,
   };
 }

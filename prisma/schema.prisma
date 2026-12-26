@@ -324,7 +324,10 @@ model IdeaRun {
   /// Auteur des idées : "claude" ou "codex" — un passage par jour chacun
   provider      String
   status        IdeaRunStatus @default(PENDING)
+  /// Début du dernier essai : un essai réservé resté PENDING au-delà de 10 minutes est repris
   startedAt     DateTime      @default(now()) @map("started_at")
+  /// Appels de modèle tentés ce jour-là (3 au plus) — en base pour survivre aux redémarrages
+  attempts      Int           @default(1)
   finishedAt    DateTime?     @map("finished_at")
   /// Modèle demandé puis, s'il diffère, modèle qui a réellement répondu
   model         String

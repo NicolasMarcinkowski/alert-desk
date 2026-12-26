@@ -145,7 +145,7 @@ Lanceur sur abonnement (`infra/ai-runner/run.mjs`, sans dépendance, tourne auss
 | L3 | Jeton limité : mauvais jeton, mode API, `force`, réponse mal formée, autre route admin | 401, 403, `skipped` (force ignoré), 400, 401 |
 | L4 | `APP_URL=… ADMIN_TOKEN=… node infra/ai-runner/run.mjs once claude --force` (UN appel réel sur l'abonnement) | `done`, ligne `idea_runs` (`claude`, modèle suivi de « (Claude Code) », jetons), idées, alertes « Idée IA à l'essai (Claude) », issues `idee_ia_claude` |
 | L5 | Idem pour `codex` | `done`, ou échec enregistré avec le message du fournisseur (constat du 26 déc. 2026 : « out of credits ») |
-| L6 | Créneau avec horloge injectée : route temporaire qui appelle `ideasStatus(provider, now)` | dû à 7 h 30 NY un jour de semaine, plus après un passage abouti, de nouveau après un échec, jamais sans inscrit |
+| L6 | Créneau, réservation et essais avec horloge simulée, sans serveur : `test/check-ideas-db.mjs` sur une base éphémère (commande en tête du fichier), et le contrôle pur `check-ideas-status.ts` | dû à 7 h 30 NY un jour de semaine, plus après un passage abouti, de nouveau après un échec passager (trois essais par jour, comptés en base), plus du tout après un refus du service, jamais sans inscrit ; deux réservations simultanées : une seule obtenue ; avec `ANTHROPIC_API_KEY`, le lanceur s'entend répondre non pour Claude |
 | L7 | `docker build infra/ai-runner` puis `check` dans le conteneur (`APP_URL=http://host.docker.internal:3002`) | les deux versions figées, « non connecté », app jointe |
 
 ## Voir les écrans sans compte Google

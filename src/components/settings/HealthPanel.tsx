@@ -1,4 +1,6 @@
 import { Card } from "@/components/ui/Card";
+import { ProviderStatus } from "@/components/ideas/ProviderStatus";
+import { windowLabel } from "@/lib/ideas/status";
 import type { HealthSnapshot } from "@/lib/ops/health";
 import type { JobState } from "@/lib/ops/job-status";
 import { formatDateTime } from "@/lib/utils/format";
@@ -72,7 +74,7 @@ const ORIGIN_LABEL: Record<string, string> = { LIVE: "Observé", BACKFILL: "Rejo
 
 export function HealthPanel({ snapshot }: { snapshot: HealthSnapshot }) {
   const now = snapshot.at.getTime();
-  const { jobs, yahoo, optionsChain, intraday, radar, outcomes } = snapshot;
+  const { jobs, yahoo, optionsChain, intraday, radar, outcomes, ideas } = snapshot;
   const incomplete = intraday.coverage.filter((c) => c.incompleteSessions > 0);
   const optionsDown =
     optionsChain.lastFailAt !== null &&
@@ -211,6 +213,21 @@ export function HealthPanel({ snapshot }: { snapshot: HealthSnapshot }) {
           )}
         </Card>
       </div>
+
+      <Card
+        title="Idées IA"
+        subtitle={`${ideas.window.open ? "Créneau du passage" : "Prochain créneau"} : ${windowLabel(ideas.window)} · ${
+          ideas.subscribers === 0
+            ? "aucun inscrit, aucun modèle n'est appelé"
+            : `${ideas.subscribers} inscrit${ideas.subscribers > 1 ? "s" : ""}`
+        }. Le lanceur sur abonnement consulte l'application toutes les 5 minutes : « contact perdu » après 16 minutes de silence.`}
+      >
+        <div className="grid gap-3 lg:grid-cols-2">
+          {ideas.providers.map((state) => (
+            <ProviderStatus key={state.provider} state={state} at={now} />
+          ))}
+        </div>
+      </Card>
 
       <Card
         title="Issues de signaux"

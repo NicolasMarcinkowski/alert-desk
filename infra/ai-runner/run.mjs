@@ -10,6 +10,13 @@
  * un dossier vide, avec un environnement réduit : elles ne voient ni le jeton
  * de l'app, ni une clé d'API (qui facturerait l'appel au lieu de l'abonnement).
  *
+ * Chaque consultation de l'app vaut signe de vie pour le fournisseur concerné ;
+ * le lanceur y joint ce qu'il sait de lui-même (fournisseurs servis, ligne de
+ * commande connectée ou non — un oui/non, jamais la sortie de la commande, qui
+ * nomme le compte). Avant d'appeler un modèle il RÉSERVE l'essai auprès de
+ * l'app : deux lanceurs ne font pas deux appels pour le même jour, et le
+ * compte des essais du jour est tenu par l'app, pas par ce processus.
+ *
  * Usage :
  *   node run.mjs loop                       passe toutes les 5 minutes, n'appelle un modèle
  *                                           que si l'app dit qu'un passage est à faire
@@ -33,9 +40,13 @@ const PROVIDERS = (process.env.AI_PROVIDERS ?? "claude,codex")
   .filter((s) => s === "claude" || s === "codex");
 const LOOP_MS = 5 * 60_000;
 const CLI_TIMEOUT_MS = 5 * 60_000;
+const STATUS_TIMEOUT_MS = 30_000;
 const MAX_TRIES_PER_DAY = 3;
 /** Quota de l'abonnement épuisé : inutile de réessayer le même jour. */
 const QUOTA = /usage limit|out of credits|session limit|weekly limit|rate limit/i;
+/** La connexion des lignes de commande est revérifiée toutes les heures, et juste avant un essai. */
+const LOGIN_TTL_MS = 60 * 60_000;
+const LOGIN_FRESH_MS = 5 * 60_000;
 
 const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,7 +74,7 @@ function cliEnv(keep, extra = {}) {
   return { ...env, ...extra };
 }
 
-function run(command, args, { input = "", env, cwd, inherit = false }) {
+function run(command, args, { input = "", env, cwd, inherit = false, timeoutMs = CLI_TIMEOUT_MS }) {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       env,
@@ -72,7 +83,7 @@ function run(command, args, { input = "", env, cwd, inherit = false }) {
     });
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), CLI_TIMEOUT_MS);
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.stdout?.on("data", (d) => (stdout += d));
     child.stderr?.on("data", (d) => (stderr += d));
     child.on("error", (e) => {
@@ -201,29 +212,72 @@ async function callCodex(prompt, schema, cwd) {
 }
 
 const CALLERS = { claude: callClaude, codex: callCodex };
+const LOGIN_COMMANDS = {
+  claude: ["claude", ["auth", "status"], ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"]],
+  codex: ["codex", ["login", "status"], ["CODEX_HOME"]],
+};
 const tries = new Map();
 const lastDetail = new Map();
+const logins = new Map();
+
+/**
+ * La ligne de commande est-elle connectée ? `ok` : vrai ou faux d'après le
+ * code de sortie de sa commande d'état, null si elle n'a pas pu répondre.
+ * Connectée ne veut pas dire que le modèle répondra (quota, jeton révoqué).
+ */
+async function loginState(provider, maxAgeMs) {
+  const cached = logins.get(provider);
+  if (cached && Date.now() - cached.at < maxAgeMs) return cached;
+  const [command, args, keep] = LOGIN_COMMANDS[provider];
+  const r = await run(command, args, { env: cliEnv(keep), timeoutMs: STATUS_TIMEOUT_MS });
+  const state = { ok: r.code === 0 ? true : r.code > 0 ? false : null, at: Date.now() };
+  logins.set(provider, state);
+  return state;
+}
+
+/** Ce que le lanceur dit de lui-même à l'app : rien qui nomme un compte. */
+const declaration = (login) => ({
+  providers: PROVIDERS,
+  login: login.ok,
+  loginCheckedAt: new Date(login.at).toISOString(),
+});
 
 /** Un passage pour un auteur. Rend false s'il n'y avait rien à faire. */
 async function pass(provider, { force = false } = {}) {
-  if (!force) {
-    const status = await api({ status: true, provider });
+  let dry;
+  if (force) {
+    dry = await api({ dryRun: true, provider });
+    if (dry.status !== "dry-run") {
+      log(provider, "· consigne indisponible :", dry.detail ?? dry.status);
+      return false;
+    }
+  } else {
+    const known = await loginState(provider, LOGIN_TTL_MS);
+    const status = await api({ status: true, provider, runner: declaration(known) });
     if (!status.due) {
       if (lastDetail.get(provider) !== status.detail) log(provider, "·", status.detail);
       lastDetail.set(provider, status.detail);
       return false;
     }
     lastDetail.delete(provider);
+    // Un passage est dû : la connexion est revérifiée avant de réserver un essai
+    const login = await loginState(provider, LOGIN_FRESH_MS);
+    if (login.ok === false) {
+      if (login !== known) await api({ status: true, provider, runner: declaration(login) });
+      log(provider, "· ligne de commande non connectée : aucun essai réservé, aucun modèle appelé");
+      return false;
+    }
     const day = new Date().toISOString().slice(0, 10);
     const t = tries.get(provider);
     const count = t?.day === day ? t.count : 0;
     if (count >= MAX_TRIES_PER_DAY) return false;
+    // L'app tranche : un seul lanceur obtient l'essai, et elle compte les essais du jour
+    dry = await api({ claim: true, provider });
+    if (dry.status !== "claimed") {
+      log(provider, "· essai non réservé :", dry.detail ?? dry.status);
+      return false;
+    }
     tries.set(provider, { day, count: count + 1 });
-  }
-  const dry = await api({ dryRun: true, provider });
-  if (dry.status !== "dry-run") {
-    log(provider, "· consigne indisponible :", dry.detail ?? dry.status);
-    return false;
   }
   const cwd = await mkdtemp(path.join(tmpdir(), `ideas-${provider}-`));
   try {
@@ -241,6 +295,8 @@ async function pass(provider, { force = false } = {}) {
       };
     } catch (e) {
       log(provider, "· appel en échec :", e.message);
+      // La connexion sera revérifiée au prochain tour, quoi qu'en dise la mémoire
+      logins.delete(provider);
       if (QUOTA.test(e.message)) {
         tries.set(provider, { day: new Date().toISOString().slice(0, 10), count: MAX_TRIES_PER_DAY });
       }

@@ -9,9 +9,18 @@ rien de tout cela n'est installé.
 
 Toutes les cinq minutes, il demande à l'application si un passage est à faire
 (jours de semaine, de 7 h 30 à 9 h 30 à New York, une fois par jour et par
-modèle). Si oui, il prend la consigne préparée par l'application, la donne au
-modèle, et rapporte la réponse. L'application la contrôle et l'enregistre
-exactement comme en mode API. Un appel par jour et par modèle, environ
+modèle). Si oui, il réserve l'essai auprès de l'application, qui lui rend la
+consigne, la donne au modèle, et rapporte la réponse. L'application la contrôle
+et l'enregistre exactement comme en mode API. La réservation garantit un seul
+appel même si deux lanceurs tournent, et c'est l'application qui compte les
+essais du jour : redémarrer le lanceur n'en donne pas un de plus.
+
+Chaque consultation vaut signe de vie pour le fournisseur concerné. Le lanceur
+y joint ce qu'il sait de lui-même : les fournisseurs qu'il sert et si leur
+ligne de commande est connectée, un oui ou un non, jamais la sortie de la
+commande, qui nomme le compte. Réglages › Santé et Signaux › Idées IA montrent
+cet état, et « contact perdu » après 16 minutes de silence. Une ligne de
+commande déconnectée ne réserve aucun essai et n'appelle aucun modèle. Un appel par jour et par modèle, environ
 4 500 jetons en entrée et 1 500 en sortie (mesuré le 26 décembre 2026).
 
 Les deux lignes de commande tournent sans outil, dans un dossier vide, avec un
@@ -20,8 +29,10 @@ clé d'API. Une clé d'API présente ferait facturer l'appel au lieu de
 l'abonnement.
 
 Le mode API reste disponible : si `ANTHROPIC_API_KEY` est renseignée dans
-`.env`, l'application appelle Claude elle-même à 7 h 30 et le passage Claude
-du lanceur est sauté ce jour-là.
+`.env`, l'application appelle Claude elle-même à 7 h 30 et le lanceur n'appelle
+plus Claude du tout : chaque fournisseur n'a qu'une voie d'appel, fixée par la
+configuration. Un passage en échec sur abonnement n'est jamais rejoué sur
+l'API payante, ni l'inverse. Codex reste toujours sur le lanceur.
 
 ## Activation
 
@@ -80,9 +91,15 @@ le Laboratoire sous les clés `idee_ia_claude` et `idee_ia_codex`.
 
 ## Limites et points à connaître
 
-- Quota épuisé ou connexion expirée : le passage est noté en échec avec le
-  message du fournisseur, visible dans Signaux › Idées IA. Trois essais au plus
-  par jour, aucun après un message de quota.
+- Quota épuisé ou connexion expirée : le passage est noté en échec. Signaux ›
+  Idées IA en montre la nature et le geste utile, jamais le message brut du
+  fournisseur, qui reste en base et dans les journaux du lanceur. Trois essais
+  au plus par jour, comptés par l'application ; aucun après un refus du service
+  (limite d'usage, plus de crédits supplémentaires, accès refusé). Un essai
+  réservé resté sans réponse dix minutes est repris.
+- Retirer un fournisseur de `AI_PROVIDERS` le désactive : l'application
+  l'affiche « désactivé sur le lanceur », pas en panne, et ne l'appelle par
+  aucune autre voie.
 - Codex dans Docker : son bac à sable peut être refusé par le noyau. Aucune
   commande n'est nécessaire à ce passage ; si Codex refuse malgré tout de
   démarrer, ajouter `CODEX_SANDBOX=danger-full-access` dans `ai-runner.env`.

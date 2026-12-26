@@ -43,6 +43,14 @@ export function recordCall(job: string): Promise<void> {
 }
 
 /**
+ * Signe de vie d'un service extérieur qui consulte l'app (lanceur des idées IA) :
+ * l'instant du contact et ce que le service déclare de lui-même, déjà filtré.
+ */
+export function recordContact(job: string, at: Date, details: Prisma.InputJsonObject): Promise<void> {
+  return save(job, { lastCallAt: at, details });
+}
+
+/**
  * Exécute `work` en traçant succès (durée + résumé chiffré, jamais de secret)
  * ou échec (message tronqué). L'erreur de `work` est relancée telle quelle.
  */

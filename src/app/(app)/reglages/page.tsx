@@ -13,6 +13,7 @@ import {
 import { TradingPanel } from "@/components/settings/TradingPanel";
 import { HealthPanel } from "@/components/settings/HealthPanel";
 import { getHealthSnapshot } from "@/lib/ops/health";
+import { getIdeasProviders } from "@/lib/ideas/provider-status";
 
 export const dynamic = "force-dynamic";
 
@@ -94,19 +95,24 @@ async function NotifsTab({ userId }: { userId: string }) {
     },
     discord: { configured: dbChannels.some((c) => c.type === "DISCORD") },
   };
-  const [user, ideaRuns] = await Promise.all([
+  const [user, ideas] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: { morningBrief: true, aiIdeas: true },
     }),
-    prisma.ideaRun.count(),
+    getIdeasProviders(),
   ]);
   return (
     <NotificationsPanel
       channels={channels}
       morningBrief={user?.morningBrief ?? true}
       aiIdeas={user?.aiIdeas ?? false}
-      ideasAvailable={Boolean(process.env.ANTHROPIC_API_KEY) || ideaRuns > 0}
+      ideasProviders={ideas.providers.map(({ label, routeLabel, solicited, title }) => ({
+        label,
+        routeLabel,
+        solicited,
+        title,
+      }))}
     />
   );
 }

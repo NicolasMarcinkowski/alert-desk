@@ -3,7 +3,9 @@
 import { prisma } from "@/lib/db/client";
 import { nyDay } from "@/lib/marketdata/ny-time";
 import { MATCH_WINDOW_MS } from "@/lib/plans/plan";
-import { IDEA_PROVIDERS, isIdeaProvider, PROVIDER_LABELS } from "./providers";
+import { getIdeasProviders } from "./provider-status";
+import { IDEA_PROVIDERS, isIdeaProvider, PROVIDER_LABELS, type IdeaProvider } from "./providers";
+import type { IdeasWindow, ProviderState } from "./status";
 
 /** Les idées passées restent affichées ce nombre de jours. */
 const HISTORY_DAYS = 30;
@@ -31,21 +33,20 @@ export interface IdeaView {
 }
 
 export interface IdeasOverview {
-  /** La clé d'API du modèle est configurée sur le serveur */
-  available: boolean;
-  /** L'utilisateur reçoit les alertes d'entrée */
+  /** Instant de la lecture (epoch ms) */
+  at: number;
+  /** L'utilisateur reçoit les alertes d'entrée — distinct de l'état des fournisseurs */
   subscribed: boolean;
-  /** Dernier passage de chaque auteur qui en a fait un */
-  lastRuns: {
-    author: string;
-    model: string;
+  /** État de chaque fournisseur, connu dès avant le tout premier passage */
+  providers: ProviderState[];
+  /** Créneau en cours ou prochain créneau du passage */
+  window: IdeasWindow;
+  /** Lecture du marché et propositions écartées du dernier passage abouti de chaque auteur */
+  lastAnalyses: {
+    provider: IdeaProvider;
     day: string;
-    status: "PENDING" | "DONE" | "REFUSED" | "ERROR";
     summary: string | null;
-    proposed: number;
-    kept: number;
     rejected: { symbol: string; reason: string }[];
-    error: string | null;
   }[];
   ideas: IdeaView[];
 }
@@ -53,15 +54,17 @@ export interface IdeasOverview {
 const author = (provider: string) => (isIdeaProvider(provider) ? PROVIDER_LABELS[provider] : provider);
 
 export async function getIdeas(userId: string): Promise<IdeasOverview> {
-  const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000);
-  const [user, runs, ideas, rules] = await Promise.all([
+  const at = Date.now();
+  const since = new Date(at - HISTORY_DAYS * 86_400_000);
+  const [user, status, runs, ideas, rules] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { aiIdeas: true } }),
+    getIdeasProviders(at),
     Promise.all(
       IDEA_PROVIDERS.map((provider) =>
         prisma.ideaRun.findFirst({
-          where: { provider },
+          where: { provider, status: "DONE" },
           orderBy: { day: "desc" },
-          include: { _count: { select: { ideas: true } } },
+          select: { provider: true, day: true, summary: true, rejected: true },
         })
       )
     ),
@@ -82,27 +85,24 @@ export async function getIdeas(userId: string): Promise<IdeasOverview> {
   const ruleOfIdea = new Map(
     rules.map((r) => [String((r.params as { ideaId?: unknown }).ideaId), r] as const)
   );
-  const today = nyDay(Date.now());
-  const followSince = Date.now() - MATCH_WINDOW_MS;
+  const today = nyDay(at);
+  const followSince = at - MATCH_WINDOW_MS;
 
   return {
-    available: Boolean(process.env.ANTHROPIC_API_KEY) || runs.some((r) => r !== null),
+    at,
     subscribed: user?.aiIdeas ?? false,
-    lastRuns: runs.flatMap((run) =>
-      run
+    providers: status.providers,
+    window: status.window,
+    lastAnalyses: runs.flatMap((run) =>
+      run && isIdeaProvider(run.provider)
         ? [
             {
-              author: author(run.provider),
-              model: run.model,
+              provider: run.provider,
               day: run.day,
-              status: run.status,
               summary: run.summary,
-              proposed: run.proposed,
-              kept: run._count.ideas,
               rejected: Array.isArray(run.rejected)
                 ? (run.rejected as { symbol: string; reason: string }[])
                 : [],
-              error: run.error,
             },
           ]
         : []

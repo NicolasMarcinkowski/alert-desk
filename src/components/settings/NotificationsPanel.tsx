@@ -10,6 +10,16 @@ export interface ChannelsState {
   discord: { configured: boolean };
 }
 
+/** Un fournisseur des idées IA tel que la case l'annonce : qui est appelé, et qui paie l'appel. */
+export interface IdeasProviderNotice {
+  label: string;
+  /** « abonnement, par le lanceur du NAS » ou « clé d'API, facturée à l'usage » */
+  routeLabel: string;
+  solicited: boolean;
+  /** État du moment, en deux ou trois mots */
+  title: string;
+}
+
 type Channel = keyof ChannelsState;
 type Setting = "morningBrief" | "aiIdeas";
 type Action = Channel | Setting | "test";
@@ -71,12 +81,12 @@ export function NotificationsPanel({
   channels,
   morningBrief,
   aiIdeas,
-  ideasAvailable,
+  ideasProviders,
 }: {
   channels: ChannelsState;
   morningBrief: boolean;
   aiIdeas: boolean;
-  ideasAvailable: boolean;
+  ideasProviders: IdeasProviderNotice[];
 }) {
   const router = useRouter();
   const [result, setResult] = useState<(Feedback & { action: Action }) | null>(null);
@@ -195,10 +205,24 @@ export function NotificationsPanel({
                     <>À 8 h 45, heure de New York, les jours de séance, un message résume les plans
                       ouverts, les échéances proches et le risque engagé. Aucun envoi sans actualité.</>
                   ) : (
-                    <>Chaque matin, Claude et Codex proposent chacun au plus trois entrées
+                    <>Chaque matin, chaque fournisseur branché propose au plus trois entrées
                       conditionnelles. Tu reçois une alerte quand le niveau d’entrée est franchi.
                       Les résultats sont mesurés dans Signaux › Idées IA. Aucun avantage prouvé.
-                      {!ideasAvailable && " Aucune analyse enregistrée pour le moment."}</>
+                      <span className="mt-1.5 block">
+                        {ideasProviders.some((p) => p.solicited)
+                          ? "Tant qu’au moins une personne coche cette case, ces fournisseurs sont sollicités une fois par jour de bourse, si leur état le permet :"
+                          : "Aucun fournisseur n’est branché : cocher cette case n’appelle aucun modèle."}
+                      </span>
+                      {ideasProviders.map((p) => (
+                        <span key={p.label} className="block">
+                          {p.label} · {p.solicited ? p.routeLabel : "aucun appel"}
+                          {" · "}
+                          <span className="whitespace-nowrap text-ink-mute">{p.title.toLowerCase()}</span>
+                        </span>
+                      ))}
+                      <span className="mt-1.5 block">
+                        Un fournisseur sur abonnement n’est jamais rejoué sur une API payante.
+                      </span></>
                   )}
                 </span>
               </span>
