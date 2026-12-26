@@ -283,6 +283,52 @@ const later = OPEN + 10 * DAY;
   check("régime ignore le jour courant", classifyRegime(mk(200, (i) => 100 + i), OPEN + 199 * DAY + 3600_000), "UNKNOWN");
 }
 
+// --- next_session_open : signal journalier détecté à 15:46 NY (i=75 close à 15:45), jour 0.
+// next_open entrerait à 15:50 le jour même (o = 107,6) ; la nouvelle règle entre à
+// l'ouverture du jour 1 (o = 110).
+{
+  const late: SignalInput = { ...base, detectedAt: OPEN + 75 * STEP + 70_000, entry: { kind: "next_session_open" } };
+  const sameDay = measureOutcome({ signal: { ...late, entry: { kind: "next_open" } }, horizon: "15m", intraday, daily, now: later });
+  check("next_open à 15:46 : entrée le jour même", [sameDay.entryAt, near(sameDay.entryPrice, 107.6)], [OPEN + 76 * STEP, true]);
+  // 15m : sortie à la clôture de la bougie i=2 du jour 1 = 110 + 0,2 + 0,1
+  const m15 = measureOutcome({ signal: late, horizon: "15m", intraday, daily, now: later });
+  check("séance suivante 15m entrée", [m15.status, m15.entryAt, m15.entryPrice], ["RESOLVED", OPEN + DAY, 110]);
+  check("séance suivante 15m sortie", [m15.exitAt, near(m15.exitPrice, 110.3)], [OPEN + DAY + 3 * STEP, true]);
+  check("séance suivante 15m brut", near(m15.grossReturnPct, (110.3 / 110 - 1) * 100), true);
+  // close : dernière bougie du jour 1, c = 110 + 7,7 + 0,1
+  const close = measureOutcome({ signal: late, horizon: "close", intraday, daily, now: later });
+  check("séance suivante close", [close.exitAt, near(close.exitPrice, 117.8)], [OPEN + DAY + 78 * STEP, true]);
+  // 1d : séance d'entrée = jour 1, sortie = clôture du jour 2 (127,8) ; MFE = haut du jour 2 (128)
+  const d1 = measureOutcome({ signal: late, horizon: "1d", intraday, daily, now: later });
+  check("séance suivante 1d sortie", [d1.exitAt, d1.exitPrice], [OPEN + 2 * DAY, 127.8]);
+  check("séance suivante 1d MFE", near(d1.mfePct, (128 / 110 - 1) * 100), true);
+  // MAE = bas de la bougie d'ouverture du jour 1 (110 − 0,2)
+  check("séance suivante 1d MAE", near(d1.maePct, (1 - 109.8 / 110) * 100), true);
+  // Détecté après la clôture (16:10 NY) : même séance suivante
+  const after = measureOutcome({ signal: { ...late, detectedAt: OPEN + 80 * STEP }, horizon: "15m", intraday, daily, now: later });
+  check("détection après la clôture : même entrée", [after.entryAt, after.entryPrice], [OPEN + DAY, 110]);
+  // Détecté à la première seconde du jour 0 : la séance suivante reste le jour 1, pas le jour 0
+  const early = measureOutcome({ signal: { ...late, detectedAt: OPEN - 3_600_000 }, horizon: "15m", intraday, daily, now: later });
+  check("détection avant l'ouverture : la séance SUIVANTE, pas celle du jour", early.entryAt, OPEN + DAY);
+  // Séance suivante pas encore là : en attente, puis donnée manquante au-delà de 6 jours
+  const soon = measureOutcome({ signal: late, horizon: "15m", intraday: day0, daily, now: OPEN + DAY - 3_600_000 });
+  check("séance suivante à venir → PENDING", [soon.status, soon.detail], ["PENDING", "séance suivante pas encore disponible"]);
+  const never = measureOutcome({ signal: late, horizon: "15m", intraday: day0, daily, now: later });
+  check("séance suivante jamais reçue → INSUFFICIENT_DATA", [never.status, never.detail], ["INSUFFICIENT_DATA", "aucune bougie 5 min de la séance suivante"]);
+  // Flux du jour 1 qui commence à 9:45 : sa première bougie n'est pas une ouverture
+  const cut = [...day0, ...day1.slice(3)];
+  const truncated = measureOutcome({ signal: late, horizon: "15m", intraday: cut, daily, now: later });
+  check("séance suivante sans bougie d'ouverture", [truncated.status, truncated.detail], ["INSUFFICIENT_DATA", "séance suivante sans sa bougie d'ouverture"]);
+  // Vendredi → lundi : jour 4 (vendredi 6 mars) puis jour 7 (lundi 9 mars, heure d'été : ouverture à 13:30 UTC)
+  const friday = session(4);
+  const monday = session(7).map((b) => ({ ...b, t: b.t - 3_600_000 }));
+  const weekend = measureOutcome({
+    signal: { ...late, detectedAt: OPEN + 4 * DAY + 75 * STEP + 70_000 },
+    horizon: "15m", intraday: [...friday, ...monday], daily, now: OPEN + 20 * DAY,
+  });
+  check("vendredi soir : entrée à l'ouverture du lundi", [weekend.status, weekend.entryAt], ["RESOLVED", OPEN + 7 * DAY - 3_600_000]);
+}
+
 if (failures) {
   console.error(`${failures} contrôle(s) en échec`);
   process.exit(1);

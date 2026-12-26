@@ -26,7 +26,12 @@
  */
 
 import type { Bar } from "@/lib/marketdata/bars";
-import { nyDay, nyMinute, SESSION_END_MINUTES } from "@/lib/marketdata/ny-time";
+import {
+  nyDay,
+  nyMinute,
+  SESSION_END_MINUTES,
+  SESSION_OPEN_MINUTE,
+} from "@/lib/marketdata/ny-time";
 import type {
   OutcomeHorizon,
   OutcomeMeasure,
@@ -39,6 +44,8 @@ export { nyDay };
 export const STEP_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const PENDING_GRACE_MS = 2 * DAY_MS;
+/** La séance suivante ouvre au plus tard 4 jours après (week-end et férié accolés). */
+const NEXT_SESSION_WAIT_MS = 4 * DAY_MS;
 
 /** Jour UTC — les bougies journalières Yahoo ouvrent le jour NY, donc égal à nyDay(t). */
 function utcDay(ms: number): string {
@@ -139,6 +146,22 @@ export function resolveEntry(
       return now - detectedAt > PENDING_GRACE_MS
         ? { status: "INSUFFICIENT_DATA", detail: "aucune bougie 5 min après la détection" }
         : { status: "PENDING", detail: "ouverture suivante pas encore disponible" };
+    }
+    return { entry: { at: first.t, price: first.o, pathStart: first.t } };
+  }
+
+  if (entry.kind === "next_session_open") {
+    const day = nyDay(detectedAt);
+    const first = intraday.find((b) => b.t > detectedAt && nyDay(b.t) > day);
+    if (!first) {
+      return now - detectedAt > NEXT_SESSION_WAIT_MS + PENDING_GRACE_MS
+        ? { status: "INSUFFICIENT_DATA", detail: "aucune bougie 5 min de la séance suivante" }
+        : { status: "PENDING", detail: "séance suivante pas encore disponible" };
+    }
+    // Une séance qui ne commence pas à 9 h 30 est un flux tronqué : sa
+    // première bougie n'est pas une ouverture.
+    if (nyMinute(first.t) !== SESSION_OPEN_MINUTE) {
+      return { status: "INSUFFICIENT_DATA", detail: "séance suivante sans sa bougie d'ouverture" };
     }
     return { entry: { at: first.t, price: first.o, pathStart: first.t } };
   }

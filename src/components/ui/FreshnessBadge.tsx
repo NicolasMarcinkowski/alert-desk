@@ -2,7 +2,7 @@
  * Badge de fraîcheur des données — concept central de l'app :
  * chaque valeur de marché affiche honnêtement sa latence.
  */
-export type Freshness = "live" | "delayed" | "eod" | "stale";
+export type Freshness = "live" | "delayed" | "eod" | "stale" | "estimated";
 
 const CONFIG: Record<Freshness, { label: string; className: string }> = {
   live: { label: "LIVE", className: "text-gain border-gain/30 bg-gain/10" },
@@ -13,6 +13,11 @@ const CONFIG: Record<Freshness, { label: string; className: string }> = {
   eod: {
     label: "EOD",
     className: "text-ink-soft border-edge bg-surface-2",
+  },
+  // Valeur calculée par l'app (prime d'option estimée), jamais une cotation
+  estimated: {
+    label: "ESTIMÉ",
+    className: "text-warn border-warn/30 bg-warn/10",
   },
   // Flux SSE coupé : les cours affichés sont figés (plus aucune mise à jour)
   stale: {

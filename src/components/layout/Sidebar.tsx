@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/ui/Logo";
-import { MAIN, MORE, SETTINGS, isNavActive } from "./nav-links";
+import { MAIN, RESEARCH, SETTINGS, isNavActive } from "./nav-links";
 type NavItem = {
   href: string;
   label: string;
@@ -66,11 +66,6 @@ const icons = {
       <circle cx="12" cy="12" r="3" />
     </svg>
   ),
-  "/analytics": (
-    <svg {...iconProps}>
-      <path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />
-    </svg>
-  ),
   "/options": (
     <svg {...iconProps}>
       <path d="M12 2L2 7l10 5 10-5-10-5z" />
@@ -85,25 +80,15 @@ const icons = {
       <path d="M12 2v2M12 20v2M2 12h2M20 12h2" />
     </svg>
   ),
-  "/labo": (
-    <svg {...iconProps}>
-      <path d="M9 3h6M10 3v7L4 20h16l-6-10V3M8 14h8" />
-    </svg>
-  ),
   "/reglages": (
     <svg {...iconProps}>
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.01a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h.01a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.01a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" />
     </svg>
   ),
-  "/classement": (
-    <svg {...iconProps}>
-      <path d="M3 20V10h6V4h6v10h6v6H3M9 10v10M15 14v6" />
-    </svg>
-  ),
 };
 function withIcon(
-  item: (typeof MAIN)[number] | (typeof MORE)[number] | typeof SETTINGS,
+  item: (typeof MAIN)[number] | (typeof RESEARCH)[number] | typeof SETTINGS,
 ) {
   return { ...item, icon: icons[item.href] };
 }
@@ -185,7 +170,7 @@ export function Sidebar({ alertCount = 0 }: { alertCount?: number }) {
           pathname={pathname}
           badges={{ "/alertes": alertCount }}
         />
-        <NavGroup title="Plus" items={MORE.map(withIcon)} pathname={pathname} />
+        <NavGroup title="Recherche" items={RESEARCH.map(withIcon)} pathname={pathname} />
         <div className="mt-auto">
           <NavLink
             item={withIcon(SETTINGS)}

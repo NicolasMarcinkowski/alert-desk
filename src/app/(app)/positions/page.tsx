@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { auth } from "@/lib/auth";
-import { getPositionGroups } from "@/lib/db/queries";
+import { getHeaderStats, getPositionGroups } from "@/lib/db/queries";
 import { PageTitle } from "@/components/ui/PagePlaceholder";
 import { Card } from "@/components/ui/Card";
 import {
@@ -14,7 +14,10 @@ export const dynamic = "force-dynamic";
 
 export default async function PositionsPage() {
   const session = await auth();
-  const groups = await getPositionGroups(session!.user.id);
+  const [groups, { baseCurrency }] = await Promise.all([
+    getPositionGroups(session!.user.id),
+    getHeaderStats(session!.user.id),
+  ]);
   const hasDrift = groups.some((g) => g.rows.some((r) => r.driftDetected));
 
   const data: LivePositionGroupData[] = groups.map((group) => ({
@@ -69,7 +72,7 @@ export default async function PositionsPage() {
         </Card>
       ) : (
         <Card className="overflow-hidden" title="Positions ouvertes">
-          <LivePositionsTable groups={data} baseCurrency="EUR" />
+          <LivePositionsTable groups={data} baseCurrency={baseCurrency} />
         </Card>
       )}
     </div>

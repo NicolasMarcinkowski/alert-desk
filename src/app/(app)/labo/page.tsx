@@ -21,7 +21,7 @@ const labels = {
 };
 const options = {
   origin: { LIVE: "Observé", BACKFILL: "Rejoué" },
-  source: { all: "Toutes", RADAR: "Radar", SETUPS: "Setups", OPPORTUNITY: "Opportunités" },
+  source: { all: "Toutes", RADAR: "Radar", SETUPS: "Setups", IDEAS: "Idées IA", OPPORTUNITY: "Opportunités" },
   horizon: Object.fromEntries(
     HORIZONS.map((h, i) => [
       h,
@@ -81,7 +81,8 @@ export default async function Lab({
   const data = await prisma.signalOutcome.findMany({
     where: {
       origin: filters.origin === "BACKFILL" ? "BACKFILL" : "LIVE",
-      source: source === "RADAR" || source === "SETUPS" || source === "OPPORTUNITY" ? source : undefined,
+      source:
+        source === "RADAR" || source === "SETUPS" || source === "IDEAS" || source === "OPPORTUNITY" ? source : undefined,
       regime: regime === "all" ? undefined : (regime as keyof typeof regimes),
       horizon,
       detectedAt:

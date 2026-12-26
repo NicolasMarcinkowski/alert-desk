@@ -125,7 +125,12 @@ export class FinnhubProvider implements MarketDataProvider {
         setTimeout(connect, retryDelay);
         retryDelay = Math.min(retryDelay * 2, 60_000);
       });
+      // close() sur une connexion refusée réémet « error » dans la foulée :
+      // sans ce garde le gestionnaire se rappelle jusqu'à déborder la pile.
+      let failed = false;
       ws.addEventListener("error", () => {
+        if (failed) return;
+        failed = true;
         ws?.close();
       });
     };

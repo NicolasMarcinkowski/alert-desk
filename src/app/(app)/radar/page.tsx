@@ -3,14 +3,11 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
-import { maxCalls, monthKey } from "@/lib/radar/analysis";
 import {
   currentStrategy,
-  strategyVersion,
   symbols,
   type Snapshot,
   type EventData,
-  type Stats,
 } from "@/lib/radar/patterns";
 import { Card } from "@/components/ui/Card";
 import { FreshnessBadge, type Freshness } from "@/components/ui/FreshnessBadge";
@@ -30,11 +27,8 @@ const stamp = new Intl.DateTimeFormat("fr-FR", {
   hour: "2-digit",
   minute: "2-digit",
 });
-const percent = (n: number) => (n > 0 ? "+" : "") + n.toFixed(2) + " %";
-// Vert/rouge réservés aux résultats (P&L simulé) ; la direction d'une figure
-// est un statut → accent (hausse) / ambre (baisse), cf. invariant DA.
-const tone = (n: number) =>
-  n > 0 ? "text-gain" : n < 0 ? "text-loss" : "text-ink-soft";
+// La direction d'une figure est un statut → accent (hausse) / ambre (baisse),
+// cf. invariant DA. Les résultats mesurés se lisent dans le Laboratoire.
 const directionTone = (d: number) => (d > 0 ? "text-accent" : "text-warn");
 // Yahoo 5 min = potentiellement différé ; relevé de plus de 10 min = figé.
 const SCAN_FRESH_MS = 10 * 60000;
@@ -63,11 +57,10 @@ export default async function Radar({
   const params = await searchParams;
   const minutes = frames.find(([n]) => String(n) === params.m)?.[0] ?? 15;
   const userId = (await auth())!.user.id;
-  const [storedScans, events, prefs, budget, channels] = await Promise.all([
+  const [storedScans, events, prefs, channels] = await Promise.all([
     prisma.radarScan.findMany({ where: { symbol: { in: [...symbols] } } }),
     prisma.radarSignal.findMany({ orderBy: { detected: "desc" }, take: 40 }),
     prisma.radarSubscription.findUnique({ where: { userId } }),
-    prisma.radarBudget.findUnique({ where: { month: monthKey() } }),
     prisma.notificationChannel.findMany({
       where: { userId, enabled: true },
       select: { type: true },
@@ -94,27 +87,7 @@ export default async function Radar({
     .sort(
       (a, b) => b.last.score - a.last.score || a.symbol.localeCompare(b.symbol),
     );
-  const stats: Stats = {};
-  for (const row of rows)
-    for (const [name, value] of Object.entries(row.stats)) {
-      const item = (stats[name] ??= { n: 0, wins: 0, sum: 0 });
-      item.n += value.n;
-      item.wins += value.wins;
-      item.sum += value.sum;
-    }
-  const ranking = Object.entries(stats).sort(
-    ([, a], [, b]) =>
-      Number(b.n >= 30) - Number(a.n >= 30) || b.sum / b.n - a.sum / a.n,
-  );
-  const articles = rows
-    .flatMap((r) => r.news.map((a) => ({ ...a, symbol: r.symbol })))
-    .filter((a) => now - a.time < 86400000)
-    .sort((a, b) => b.time - a.time);
-  const recent = rows.filter(
-    (r) => now - r.last.end < minutes * 60000 + 300000,
-  );
   const missing = symbols.filter((s) => !rows.some((r) => r.symbol === s));
-  const usage = budget?.calls ?? 0;
   const lastScan = scans.length
     ? Math.max(...scans.map((s) => s.updated.getTime()))
     : 0;
@@ -131,7 +104,12 @@ export default async function Radar({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Radar de marché</h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-soft">
-            <span>Actions et ETF américains · Horaires de Paris · Yahoo 5 min · Radar {strategyVersion}</span>
+            <span>
+              Actions et ETF américains · Horaires de Paris · Yahoo 5 min ·{" "}
+              {lastScan
+                ? "Dernier relevé le " + stamp.format(lastScan)
+                : "En attente du premier relevé"}
+            </span>
             {freshness && <FreshnessBadge kind={freshness} />}
           </p>
         </div>
@@ -151,43 +129,6 @@ export default async function Radar({
           ))}
         </nav>
       </header>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          [
-            "Titres analysés",
-            rows.length + " / " + symbols.length,
-            scans.length
-              ? "Dernier relevé le " +
-                stamp.format(Math.max(...scans.map((s) => s.updated.getTime())))
-              : "En attente du premier relevé",
-          ],
-          [
-            "Figures à surveiller",
-            String(rows.filter((r) => r.last.score >= 80).length),
-            recent.length
-              ? "Dernière bougie de chaque titre"
-              : "Données historiques uniquement",
-          ],
-          [
-            "Analyse IA",
-            process.env.RADAR_OPENAI_KEY
-              ? usage + " / " + maxCalls
-              : "Désactivée",
-            process.env.RADAR_OPENAI_KEY
-              ? "Appels réservés ce mois · budget 10 $"
-              : "Détection technique disponible sans IA",
-          ],
-        ].map(([label, value, detail]) => (
-          <div
-            key={label}
-            className="rounded-xl border border-edge bg-linear-to-br from-surface-2 to-surface p-4"
-          >
-            <p className="text-xs font-medium text-ink-soft">{label}</p>
-            <p className="my-1 text-xl font-semibold tabular-nums">{value}</p>
-            <p className="text-xs text-ink-soft">{detail}</p>
-          </div>
-        ))}
-      </div>
       {missing.length > 0 && (
         <p role="status" className="text-xs text-warn">
           Historique en attente ou indisponible · {missing.join(", ")}
@@ -288,81 +229,14 @@ export default async function Radar({
           séances complètes de 6 h 30.
         </details>
       </Card>
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card
-          title="Actualités sur 24 h"
-          subtitle="Finnhub · Une nouvelle proche du signal ne prouve pas sa cause."
-        >
-          {!articles.length && (
-            <p className="text-sm text-ink-soft">
-              {rows.some((r) => r.newsOk)
-                ? "Aucune actualité récente."
-                : "Flux indisponible ou clé Finnhub absente."}
-            </p>
-          )}
-          {articles
-            .filter((a, i) => articles.findIndex((x) => x.url === a.url) === i)
-            .slice(0, 6)
-            .map((a) => (
-              <a
-                className="mb-4 block text-sm hover:text-accent"
-                key={a.url}
-                href={a.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <p className="mb-1 text-xs text-ink-soft">
-                  <strong className="text-accent">{a.symbol}</strong> ·{" "}
-                  {stamp.format(a.time)} · {a.source}
-                </p>
-                {a.headline} ↗
-              </a>
-            ))}
-        </Card>
-        <Card
-          title="Comparatif des figures"
-          subtitle="Simulation sur un mois · Score ≥ 80 · Horizon 1 heure"
-        >
-          {ranking.length > 0 ? (
-            <table className="w-full text-right text-xs">
-              <thead className="text-ink-soft">
-                <tr>
-                  <th className="text-left">Figure</th>
-                  <th>Cas</th>
-                  <th>Positifs</th>
-                  <th>Moyenne</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ranking.map(([name, r]) => (
-                  <tr key={name} className="border-t border-edge">
-                    <td className="py-3 text-left">{name}</td>
-                    <td>{r.n}</td>
-                    <td>{Math.round((100 * r.wins) / r.n)} %</td>
-                    <td className={tone(r.sum)}>{percent(r.sum / r.n)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="text-sm text-ink-soft">
-              {minutes === 390
-                ? "Sélectionne une durée intrajournalière pour comparer les résultats à une heure."
-                : "Aucun cas mesurable sur cette période."}
-            </p>
-          )}
-          <p className="mt-4 text-xs leading-5 text-ink-soft">
-            Entrée à l’ouverture suivante, sortie après 12 bougies de 5 min dans
-            la même séance. Les groupes de moins de 30 cas sont placés en fin de
-            tableau. Coût simulé de 0,10 % aller-retour. Les observations
-            peuvent se chevaucher. Échantillon exploratoire, sans filtre
-            d’actualité ni validation hors échantillon.
-          </p>
-        </Card>
-      </div>
       <Card
         title="Signaux observés"
-        subtitle="Après activation du radar · Toutes durées intrajournalières · 40 derniers signaux"
+        subtitle="Score ≥ 80 en séance américaine · 40 derniers signaux"
+        actions={
+          <Link className="text-xs text-accent" href="/labo?source=RADAR">
+            Résultats mesurés →
+          </Link>
+        }
       >
         {!events.length && (
           <p className="text-sm text-ink-soft">
@@ -380,13 +254,7 @@ export default async function Radar({
               <p>
                 <strong>{row.symbol}</strong> · {stamp.format(row.detected)} ·{" "}
                 {b.minutes} min · {b.direction > 0 ? "↑" : "↓"}{" "}
-                {b.patterns.join(" + ")} · {b.score}/100 · {b.strategyVersion ?? "Non versionné"}
-              </p>
-              <p className="text-xs text-ink-soft">
-                Simulation à 1 h depuis la première bougie après détection ·{" "}
-                {row.result === null
-                  ? "En attente ou données insuffisantes"
-                  : percent(Number(row.result))}
+                {b.patterns.join(" + ")} · {b.score}/100
               </p>
               {b.news[0] && (
                 <a
@@ -409,7 +277,7 @@ export default async function Radar({
       </Card>
       <Card
         title="Notifications du radar"
-        subtitle="Signaux de simulation uniquement. Aucun ordre transmis."
+        subtitle="Un message par signal. Aucun ordre transmis."
       >
         <form
           action={subscribe}

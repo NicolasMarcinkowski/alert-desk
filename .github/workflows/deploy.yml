@@ -48,6 +48,7 @@ jobs:
           node --experimental-strip-types test/check-candles.mjs
           node test/check-outcomes-statistics.mjs
           node test/check-skill-radar.mjs
+          node infra/ai-runner/test_run.mjs
 
   # ─────────────────────────────────────────────────────────────
   # Build Job: Build and push Docker image to GHCR
@@ -105,9 +106,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Package IBKR configuration
+      - name: Package IBKR and AI runner configuration
         run: |
-          echo "IBKR_FILES=$(tar czf - infra/ibkr/{compose.yaml,Dockerfile,feed.py} | base64 -w0)" >> "$GITHUB_ENV"
+          echo "IBKR_FILES=$(tar czf - infra/ibkr/{compose.yaml,Dockerfile,feed.py} infra/ai-runner/{compose.yaml,Dockerfile,run.mjs} | base64 -w0)" >> "$GITHUB_ENV"
       - name: Deploy to NAS via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -127,6 +128,10 @@ jobs:
               if ! docker compose "$@" images -q gateway | grep -q .; then
                 docker compose "$@" pull gateway
               fi
+            fi
+            if [ -f ai-runner.env ]; then
+              set -- "$@" -f infra/ai-runner/compose.yaml
+              docker compose "$@" build ai-runner
             fi
             docker compose "$@" pull app
             docker compose "$@" up -d

@@ -21,6 +21,12 @@ export function nyDay(ms: number): string {
   return NY_DAY.format(ms);
 }
 
+/** true du lundi au vendredi à New York (jours fériés non connus). */
+export function nyWeekday(ms: number): boolean {
+  const dow = new Date(`${nyDay(ms)}T12:00:00Z`).getUTCDay();
+  return dow >= 1 && dow <= 5;
+}
+
 /** Minute de la journée à New York (9:30 → 570, 16:00 → 960). */
 export function nyMinute(ms: number): number {
   const [h, m] = NY_HM.format(ms).split(":").map(Number);

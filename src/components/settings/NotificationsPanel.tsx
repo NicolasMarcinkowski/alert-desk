@@ -8,7 +8,18 @@ export interface ChannelsState {
   discord: { configured: boolean };
 }
 
-export function NotificationsPanel({ channels }: { channels: ChannelsState }) {
+export function NotificationsPanel({
+  channels,
+  morningBrief,
+  aiIdeas,
+  ideasAvailable,
+}: {
+  channels: ChannelsState;
+  morningBrief: boolean;
+  aiIdeas: boolean;
+  /** Un modèle est branché : clé d'API sur le serveur, ou lanceur externe déjà passé */
+  ideasAvailable: boolean;
+}) {
   const router = useRouter();
   const [telegramChatId, setTelegramChatId] = useState("");
   const [discordWebhookUrl, setDiscordWebhookUrl] = useState("");
@@ -58,6 +69,24 @@ export function NotificationsPanel({ channels }: { channels: ChannelsState }) {
       });
     }
     setBusy(null);
+  }
+
+  async function toggle(setting: "morningBrief" | "aiIdeas", enabled: boolean) {
+    setBusy(setting);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [setting]: enabled }),
+      });
+      if (!res.ok) setMessage({ kind: "error", text: `Erreur HTTP ${res.status}` });
+      else router.refresh();
+    } catch {
+      setMessage({ kind: "error", text: "Erreur réseau — réessaie." });
+    } finally {
+      setBusy(null);
+    }
   }
 
   const inputClass =
@@ -160,6 +189,49 @@ export function NotificationsPanel({ channels }: { channels: ChannelsState }) {
             Enregistrer
           </button>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-edge bg-surface p-4">
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={morningBrief}
+            disabled={busy !== null}
+            onChange={(e) => toggle("morningBrief", e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            <span className="text-sm font-semibold">Brief du matin</span>
+            <span className="mt-0.5 block text-xs text-ink-mute">
+              Un message à 8 h 45, heure de New York, les jours de séance :
+              plans ouverts, échéances proches, risque engagé. Rien n&apos;est
+              envoyé s&apos;il n&apos;y a rien à dire.
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <div className="rounded-xl border border-edge bg-surface p-4">
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={aiIdeas}
+            disabled={busy !== null}
+            onChange={(e) => toggle("aiIdeas", e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            <span className="text-sm font-semibold">Idées IA à l&apos;essai</span>
+            <span className="mt-0.5 block text-xs text-ink-mute">
+              Chaque matin, Claude et Codex proposent chacun au plus trois entrées
+              conditionnelles ; tu reçois une alerte quand le niveau d&apos;entrée
+              est franchi. Aucun avantage prouvé : résultats mesurés dans Signaux ›
+              Idées IA.
+              {!ideasAvailable &&
+                " Aucun modèle n'est branché pour l'instant : aucune idée ne sera produite."}
+            </span>
+          </span>
+        </label>
       </div>
 
       <button

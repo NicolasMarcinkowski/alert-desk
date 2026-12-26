@@ -1,0 +1,17 @@
+services:
+  ai-runner:
+    build: ./infra/ai-runner
+    restart: unless-stopped
+    depends_on: [app]
+    env_file: ./ai-runner.env
+    environment:
+      APP_URL: http://app:3000
+      IDEAS_RUNNER_TOKEN: ${IDEAS_RUNNER_TOKEN:?Set IDEAS_RUNNER_TOKEN in .env on NAS}
+      TZ: UTC
+    volumes:
+      # Connexion de Codex : réécrite quand il renouvelle ses jetons
+      - ai-codex:/home/node/.codex
+      - ai-claude:/home/node/.claude
+volumes:
+  ai-codex:
+  ai-claude:

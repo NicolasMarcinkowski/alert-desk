@@ -18,7 +18,7 @@ function parseTo(s: string | null): Date | undefined {
  * Export CSV des round-trips clôturés (déclaration fiscale, archivage).
  * Filtre optionnel par date de clôture : ?from=YYYY-MM-DD&to=YYYY-MM-DD.
  * P&L net = Σ fifoPnlRealized − Σ|commissions|, converti en devise de base
- * (même calcul que la page Analytics).
+ * (même calcul que l'onglet Performance du Journal).
  */
 export async function GET(request: Request) {
   const session = await requireSession();

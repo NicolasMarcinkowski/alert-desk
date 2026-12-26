@@ -32,6 +32,15 @@ export function formatMoney(
   }).format(value);
 }
 
+/** Symbole d'une devise tel que l'écrit `formatMoney` (« € », « $US »). */
+export function currencySymbol(currency: string): string {
+  return (
+    new Intl.NumberFormat("fr-FR", { style: "currency", currency })
+      .formatToParts(0)
+      .find((p) => p.type === "currency")?.value ?? currency
+  );
+}
+
 /** P&L : signe explicite (+/−). */
 export function formatSignedMoney(value: number, currency = "EUR"): string {
   const formatted = formatMoney(Math.abs(value), currency);

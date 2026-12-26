@@ -1,15 +1,24 @@
-"""Write only fresh US regular-session trade bars. No account data leaves this process."""
+"""Write only fresh US regular-session trade bars and live option quotes. No account data leaves this process."""
 import asyncio
 import json
 import logging
 import math
+import re
 import time
 from pathlib import Path
 
-from ib_async import IB, Stock
+from ib_async import IB, Option, Stock
 
 OUTPUT = Path("/quotes/market.json")
+WANTED = Path("/wanted/options.json")
 SYMBOLS = ("SPY", "QQQ")
+MAX_OPTIONS = 20
+TICK = 2  # seconds between loop wake-ups
+SYNC_EVERY = 5  # loop ticks between two reads of the wanted contracts
+PING_EVERY = 30  # loop ticks between two keep-alive requests
+KEY = re.compile(r"[A-Z0-9.]{8,24}")
+SYMBOL = re.compile(r"[A-Z]{1,6}")
+EXPIRY = re.compile(r"20\d{6}")
 logging.getLogger("ib_async").setLevel(logging.CRITICAL)
 
 
@@ -26,10 +35,46 @@ def update(snapshot, symbol, bar):
         publish(snapshot)
 
 
+def wanted_options():
+    """Option contracts the app follows, keyed by the app's own id. Malformed rows are ignored."""
+    try:
+        rows = json.loads(WANTED.read_text())["options"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    wanted = {}
+    for row in rows if isinstance(rows, list) else ():
+        if len(wanted) == MAX_OPTIONS:
+            break
+        if not isinstance(row, dict):
+            continue
+        key, symbol, expiry, strike, right = (row.get(k) for k in ("key", "symbol", "expiry", "strike", "right"))
+        if (
+            isinstance(key, str) and KEY.fullmatch(key)
+            and isinstance(symbol, str) and SYMBOL.fullmatch(symbol)
+            and isinstance(expiry, str) and EXPIRY.fullmatch(expiry)
+            and right in ("C", "P")
+            and type(strike) in (int, float) and math.isfinite(strike) and strike > 0
+        ):
+            wanted[key] = Option(symbol, expiry, float(strike), right, "SMART", "100", "USD")
+    return wanted
+
+
+def option_quote(ticker):
+    """Live two-sided quote stamped with the time of its last tick, else None."""
+    bid, ask, at = ticker.bid, ticker.ask, ticker.time
+    if at is None or ticker.marketDataType != 1:
+        return None
+    if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
+        return None
+    return {"bid": bid, "ask": ask, "ts": int(at.timestamp() * 1000)}
+
+
 async def session():
     ib = IB()
     reset = asyncio.Event()
     snapshot = {}
+    tickers = {}
+    pending = set()
 
     def on_error(req_id, code, message, *args):
         if code in (1100, 1101, 1300, 10225, 504):
@@ -42,19 +87,59 @@ async def session():
             update(snapshot, bars.contract.symbol, bars[-1])
             del bars[:-2]
 
+    def refresh(key):
+        """Mirror one option ticker into the snapshot. The 'options' entry exists only while it holds a quote."""
+        quote = option_quote(tickers[key]) if key in tickers else None
+        options = snapshot.get("options", {})
+        if quote is None:
+            if options.pop(key, None) is None:
+                return
+        elif options.get(key) == quote:
+            return
+        else:
+            options[key] = quote
+        if options:
+            snapshot["options"] = options
+        else:
+            snapshot.pop("options", None)
+        pending.add(key)
+
+    def on_tickers(updated):
+        for key, ticker in tickers.items():
+            if ticker in updated:
+                refresh(key)
+
+    def sync():
+        wanted = wanted_options()
+        for key in [k for k in tickers if k not in wanted]:
+            ib.cancelMktData(tickers.pop(key).contract)
+            refresh(key)
+        for key, contract in wanted.items():
+            if key not in tickers:
+                tickers[key] = ib.reqMktData(contract, "", False, False)
+
     ib.errorEvent += on_error
     ib.disconnectedEvent += reset.set
     ib.barUpdateEvent += on_bar
+    ib.pendingTickersEvent += on_tickers
     try:
         await ib.connectAsync("gateway", 4003, clientId=37, readonly=True, timeout=15, fetchFields=0)
         for symbol in SYMBOLS:
             ib.reqRealTimeBars(Stock(symbol, "SMART", "USD"), 5, "TRADES", True)
         print("SPY / QQQ subscriptions requested")
+        ticks = 0
         while not reset.is_set():
+            if ticks % SYNC_EVERY == 0:
+                sync()
+            if pending:
+                pending.clear()
+                publish(snapshot)
             try:
-                await asyncio.wait_for(reset.wait(), 60)
+                await asyncio.wait_for(reset.wait(), TICK)
             except TimeoutError:
-                await asyncio.wait_for(ib.reqCurrentTimeAsync(), 15)
+                ticks += 1
+                if ticks % PING_EVERY == 0:
+                    await asyncio.wait_for(ib.reqCurrentTimeAsync(), 15)
     finally:
         ib.disconnect()
         publish({})

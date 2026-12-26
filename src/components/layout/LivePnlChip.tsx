@@ -54,15 +54,15 @@ export function LivePnlChip({
 
   return (
     <div className="flex items-center gap-3 rounded-lg border border-edge bg-surface px-3 py-1.5 text-xs">
-      <span className="text-ink-mute">Réalisé jour</span>
+      <span className="hidden whitespace-nowrap text-ink-mute sm:inline">Réalisé jour</span>
       <span
-        className={`font-mono tabular-nums ${
+        className={`hidden font-mono tabular-nums sm:inline ${
           executionsToday > 0 ? pnlClass(realizedToday) : "text-ink-soft"
         }`}
       >
         {executionsToday > 0 ? formatSignedMoney(realizedToday, currency) : "—"}
       </span>
-      <span className="h-3 w-px bg-edge" />
+      <span className="hidden h-3 w-px bg-edge sm:inline" />
       <span className="text-ink-mute">Latent</span>
       <span
         className={`font-mono tabular-nums ${

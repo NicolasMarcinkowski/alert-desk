@@ -36,6 +36,42 @@ Les autres utilisateurs reçoivent HTTP 403 sur /api/market/ibkr.
 Aucun port du Gateway n’est publié. Le service web lit uniquement un volume
 de cotations. Les graphiques historiques restent issus de Yahoo.
 
+## Cotations d’options des plans suivis
+
+Le service suit aussi, en direct, les contrats d’options des plans ouverts du
+compte propriétaire. L’application écrit leur liste dans le volume
+market-wanted (/wanted/options.json, vingt contrats au plus), le service la
+relit toutes les dix secondes et ajoute acheteur, vendeur et heure du dernier
+tick dans market.json sous la clé options. Seules les données en direct sont
+publiées, jamais des données différées ou gelées. L’application ignore une
+cotation de plus de 60 secondes et revient alors à la prime estimée.
+
+Prérequis côté IBKR : l’abonnement aux cotations d’options américaines (OPRA)
+sur l’utilisateur de la passerelle. Sans lui, le journal du service affiche
+IBKR code 354 (ou 10089 à 10091) et aucune prime n’est publiée. Le code 200
+signale un contrat introuvable. Cent lignes de données simultanées sont
+servies par défaut, SPY et QQQ compris.
+
+Vérifier pendant la séance, avec un plan ouvert sur le compte propriétaire :
+
+```sh
+docker compose -f docker-compose.prod.yaml -f infra/ibkr/compose.yaml exec app cat /wanted/options.json
+docker compose -f docker-compose.prod.yaml -f infra/ibkr/compose.yaml exec app cat /quotes/market.json
+```
+
+La carte du plan affiche alors « Cotée » avec la pastille LIVE à la place de
+« Estimée ». Les autres utilisateurs reçoivent HTTP 403 sur /api/plans/quotes.
+Si l’application ne peut pas écrire dans /wanted (journal « contrats demandés
+à la passerelle IBKR »), le volume a été créé par une ancienne image : arrêter
+les services, supprimer le volume market-wanted, relancer.
+
+Tests du service, sans passerelle :
+
+```sh
+docker build -t alert-desk-ibkr:test infra/ibkr
+docker run --rm -v "$PWD/infra/ibkr:/src:ro" --entrypoint sh alert-desk-ibkr:test -c "cd /tmp && cp /src/*.py . && python test_feed.py"
+```
+
 ## Désactivation
 
 Depuis le même répertoire, arrêter les services avant de désactiver le fichier.

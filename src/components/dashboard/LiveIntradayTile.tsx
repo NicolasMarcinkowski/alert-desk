@@ -14,9 +14,11 @@ import { formatSignedMoney } from "@/lib/utils/format";
 export function LiveIntradayTile({
   positions,
   currency,
+  variant,
 }: {
   positions: LivePositionLite[];
   currency: string;
+  variant?: "tile" | "figure";
 }) {
   const { quotes, connected } = useLiveQuotes();
 
@@ -57,6 +59,7 @@ export function LiveIntradayTile({
       }
       tone={delta === null ? "neutral" : delta >= 0 ? "gain" : "loss"}
       freshness={freshness ?? undefined}
+      variant={variant}
     />
   );
 }

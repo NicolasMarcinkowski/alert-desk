@@ -15,7 +15,7 @@ import { RateLimiter } from "./rate-limiter";
 
 const REST_BASE = "https://finnhub.io/api/v1";
 /** Horizon interrogé : couvre largement les filtres « 10 séances » (+ marge). */
-const HORIZON_DAYS = 45;
+export const HORIZON_DAYS = 45;
 const OK_TTL_MS = 12 * 60 * 60 * 1000;
 const FAIL_TTL_MS = 10 * 60 * 1000;
 

@@ -30,3 +30,4 @@ yarn-error.log*
 *.tsbuildinfo
 
 ibkr.env*
+ai-runner.env*

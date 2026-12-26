@@ -141,7 +141,18 @@ async function measureOpenSetups(
   }
 }
 
-/** Re-tente les notifications jamais parties (crash/DB entre create et envoi). */
+/** Une recommandation jamais notifiée est re-tentée pendant 24 heures. */
+const NOTIFY_RETRY_MS = 86_400_000;
+
+/**
+ * Version des issues « labo » d'un signal annoncé « à l'ouverture suivante » :
+ * v2 = entrée à l'ouverture de la séance SUIVANTE, comme le disent le rejeu et
+ * la notification ; v1 entrait à la bougie 5 min suivante, le jour même. Les
+ * lignes v1 restent telles quelles : rien n'est recalculé.
+ */
+const NEXT_OPEN_OUTCOME_VERSION = 2;
+
+/** Re-tente les notifications jamais parties (crash, canal muet, base indisponible). */
 async function retryPendingNotifications(summary: ScanSummary): Promise<void> {
   // Seules les recommandations se notifient (les signaux d'observation restent silencieux).
   const pending = await prisma.setup.findMany({
@@ -149,15 +160,13 @@ async function retryPendingNotifications(summary: ScanSummary): Promise<void> {
       state: { in: ["SIGNALED", "ACTIVE"] },
       notifiedAt: null,
       recommended: true,
+      // Au-delà, l'entrée annoncée est passée : une notification tardive tromperait
+      signaledAt: { gte: new Date(Date.now() - NOTIFY_RETRY_MS) },
     },
   });
   for (const setup of pending) {
     try {
-      await notifyUsers(buildMessage(setup));
-      await prisma.setup.update({
-        where: { id: setup.id },
-        data: { notifiedAt: new Date() },
-      });
+      await notifyRecommendation(setup);
     } catch (e) {
       summary.errors.push(
         `${setup.symbol} ${setup.strategy}: notification toujours en échec (${e instanceof Error ? e.message : e})`
@@ -179,7 +188,7 @@ async function retryPendingNotifications(summary: ScanSummary): Promise<void> {
  * suivant tant que le setup est ouvert (comportement assumé).
  */
 async function syncLevelAlerts(summary: ScanSummary): Promise<void> {
-  const [open, channels, managed] = await Promise.all([
+  const [open, channels, managed, followed] = await Promise.all([
     // Alertes de niveaux pour les RECOMMANDATIONS uniquement : les signaux
     // d'observation ne doivent rien envoyer.
     prisma.setup.findMany({
@@ -193,8 +202,14 @@ async function syncLevelAlerts(summary: ScanSummary): Promise<void> {
       where: { params: { path: ["managedBy"], equals: "setups" } },
       select: { id: true, userId: true, params: true },
     }),
+    // Un signal suivi par un plan ouvert : le plan porte ses propres sorties
+    prisma.tradePlan.findMany({
+      where: { state: "OPEN", origin: "SETUP" },
+      select: { userId: true, originId: true },
+    }),
   ]);
   const userIds = [...new Set(channels.map((c) => c.userId))];
+  const followedKeys = new Set(followed.map((p) => `${p.userId}|${p.originId}`));
 
   // État désiré : (user × setup ouvert × niveau applicable)
   const desired = new Map<
@@ -211,6 +226,7 @@ async function syncLevelAlerts(summary: ScanSummary): Promise<void> {
       target1: Number(setup.target1),
     });
     for (const userId of userIds) {
+      if (followedKeys.has(`${userId}|${setup.id}`)) continue;
       for (const a of alerts) {
         desired.set(`${userId}|${setup.id}|${a.role}`, {
           userId,
@@ -267,15 +283,33 @@ async function syncLevelAlerts(summary: ScanSummary): Promise<void> {
 /* Notifications                                                       */
 /* ------------------------------------------------------------------ */
 
-async function notifyUsers(text: string): Promise<void> {
+/** Nombre d'envois aboutis (un par canal et par utilisateur). */
+async function notifyUsers(text: string): Promise<number> {
   const channels = await prisma.notificationChannel.findMany({
     where: { enabled: true },
     select: { userId: true },
   });
   const userIds = [...new Set(channels.map((c) => c.userId))];
+  let delivered = 0;
   for (const userId of userIds) {
-    await dispatchToUser(userId, { telegram: true, discord: true }, text);
+    const deliveries = await dispatchToUser(userId, { telegram: true, discord: true }, text);
+    delivered += Object.values(deliveries).filter((d) => d.ok).length;
   }
+  return delivered;
+}
+
+/**
+ * Notifie une recommandation et la date comme notifiée SEULEMENT si un envoi
+ * a abouti : un envoi en échec ne lève pas d'erreur, il se lit dans le résultat.
+ */
+async function notifyRecommendation(setup: Setup): Promise<void> {
+  if ((await notifyUsers(buildMessage(setup))) === 0) {
+    throw new Error("aucun envoi abouti");
+  }
+  await prisma.setup.update({
+    where: { id: setup.id },
+    data: { notifiedAt: new Date() },
+  });
 }
 
 function entryLine(setup: Setup): string {
@@ -529,7 +563,10 @@ export async function runSetupsScan(): Promise<ScanSummary> {
             signalId: created.id,
             symbol,
             strategyKey: key,
-            strategyVersion: 1,
+            strategyVersion:
+              result.entryMode === "level_cross" || result.entryMode === "signal_close"
+                ? 1
+                : NEXT_OPEN_OUTCOME_VERSION,
             direction: result.direction === "CALL" ? 1 : -1,
             detectedAt: Date.now(),
             entry:
@@ -539,7 +576,10 @@ export async function runSetupsScan(): Promise<ScanSummary> {
                     level: result.entry,
                     windowDays: result.entryWindowDays,
                   }
-                : { kind: result.entryMode === "signal_close" ? "signal_close" : "next_open" },
+                : {
+                    kind:
+                      result.entryMode === "signal_close" ? "signal_close" : "next_session_open",
+                  },
             costBps: DEFAULT_COST_BPS,
             context: {
               entry: result.entry,
@@ -557,11 +597,7 @@ export async function runSetupsScan(): Promise<ScanSummary> {
       }
       if (!recommended) continue; // observation : enregistré et suivi, jamais notifié
       try {
-        await notifyUsers(buildMessage(created));
-        await prisma.setup.update({
-          where: { id: created.id },
-          data: { notifiedAt: new Date() },
-        });
+        await notifyRecommendation(created);
       } catch (e) {
         // notifiedAt reste null → re-tenté au prochain run (retryPending…)
         summary.errors.push(

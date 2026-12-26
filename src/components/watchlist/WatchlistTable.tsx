@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
-import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
+import { FreshnessBadge, marketFreshness } from "@/components/ui/FreshnessBadge";
 import {
   formatPrice,
   formatSignedMoney,
@@ -51,7 +51,7 @@ function Range52({
 
 export function WatchlistTable({ items }: { items: WatchlistItemData[] }) {
   const router = useRouter();
-  const { quotes } = useLiveQuotes();
+  const { quotes, connected } = useLiveQuotes();
   const [symbol, setSymbol] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +123,7 @@ export function WatchlistTable({ items }: { items: WatchlistItemData[] }) {
             <tbody>
               {items.map((item) => {
                 const quote = quotes[item.symbol];
+                const freshness = marketFreshness(quote, false, connected);
                 const dayDelta =
                   quote?.prevClose != null
                     ? quote.last - quote.prevClose
@@ -143,12 +144,10 @@ export function WatchlistTable({ items }: { items: WatchlistItemData[] }) {
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                      {quote ? (
+                      {quote && freshness ? (
                         <span className="inline-flex items-center gap-1.5">
                           {formatPrice(quote.last, "USD")}
-                          <FreshnessBadge
-                            kind={quote.delayed ? "delayed" : "live"}
-                          />
+                          <FreshnessBadge kind={freshness} />
                         </span>
                       ) : (
                         <span className="text-ink-mute">—</span>

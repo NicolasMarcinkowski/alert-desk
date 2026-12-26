@@ -3,7 +3,9 @@
  *
  * Identité stable = dedupeKey du fill d'ouverture → UPSERT UNIQUEMENT :
  * les champs journal (strategy/tags/notes/rating) appartiennent à
- * l'utilisateur et ne sont jamais touchés au rebuild.
+ * l'utilisateur et ne sont jamais touchés au rebuild. Si le fill d'ouverture
+ * change (historique plus ancien importé, ordre antidaté), le trip remplacé
+ * lègue ses annotations et son plan suivi à celui qui reprend ses exécutions.
  *
  * P&L réalisé = somme des fifoPnlRealized d'IBKR (jamais recalculé).
  * NB : fifoPnlRealized IBKR est hors commissions — le "net" s'obtient en
@@ -17,6 +19,7 @@
 import { prisma } from "@/lib/db/client";
 import { Prisma } from "@/generated/prisma";
 import { nextAvgCost } from "./avg-cost";
+import { inheritAnnotations } from "./annotations";
 
 const D = Prisma.Decimal;
 type Decimal = InstanceType<typeof D>;
@@ -78,6 +81,9 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
     list.push(e);
     byInstrument.set(e.instrumentId, list);
   }
+  const previousTrip = new Map(allExecutions.map((e) => [e.id, e.roundTripId]));
+  // Ancien trip → premier trip qui reprend une de ses exécutions
+  const heirs = new Map<string, string>();
 
   for (const [instrumentId, executions] of byInstrument) {
     const trips: TripDraft[] = [];
@@ -212,10 +218,55 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
         update: computed,
       });
 
+      for (const id of trip.executionIds) {
+        const previous = previousTrip.get(id);
+        if (previous && previous !== saved.id && !heirs.has(previous)) {
+          heirs.set(previous, saved.id);
+        }
+      }
       await prisma.execution.updateMany({
         where: { id: { in: trip.executionIds } },
         data: { roundTripId: saved.id },
       });
+    }
+  }
+
+  // Annotations et plan suivi rattaché (au plus un : round_trip_id est unique)
+  const legacy = {
+    strategy: true,
+    tags: true,
+    notes: true,
+    rating: true,
+    tradePlan: { select: { id: true } },
+  } as const;
+  const replaced = await prisma.roundTrip.findMany({
+    where: {
+      id: { in: [...heirs.keys()] },
+      brokerAccountId: accountDbId,
+      executions: { none: {} },
+    },
+    select: { id: true, ...legacy },
+  });
+  for (const donor of replaced) {
+    const heirId = heirs.get(donor.id)!;
+    const heir = await prisma.roundTrip.findUnique({
+      where: { id: heirId },
+      select: legacy,
+    });
+    if (!heir) continue;
+    const inherited = inheritAnnotations(heir, donor);
+    if (inherited) {
+      await prisma.roundTrip.update({ where: { id: heirId }, data: inherited });
+    }
+    // Le plan suivi rattaché suit lui aussi les exécutions : sans ce report,
+    // la suppression de l'orphelin le détache (onDelete SetNull) et un trade
+    // désormais ouvert plus tôt sort de la fenêtre de rattachement — le plan
+    // ne se fermerait plus jamais avec lui. Un conflit (héritier relié entre
+    // temps) ne doit pas faire échouer la reconstruction.
+    if (donor.tradePlan && !heir.tradePlan) {
+      await prisma.tradePlan
+        .update({ where: { id: donor.tradePlan.id }, data: { roundTripId: heirId } })
+        .catch((e) => console.error(`[round-trips] report du plan ${donor.tradePlan!.id}:`, e));
     }
   }
 

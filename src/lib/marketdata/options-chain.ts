@@ -133,6 +133,9 @@ function toLegs(arr: unknown): OptionLeg[] {
   };
   return arr
     .map((o) => ({
+      standardContract: (o as Record<string, unknown>).contractSize === "REGULAR" &&
+        (o as Record<string, unknown>).currency === "USD"
+        ? String((o as Record<string, unknown>).contractSymbol ?? "") : undefined,
       strike: Number((o as Record<string, unknown>).strike),
       openInterest: Number((o as Record<string, unknown>).openInterest ?? 0),
       volume: Number((o as Record<string, unknown>).volume ?? 0),
@@ -145,9 +148,9 @@ function toLegs(arr: unknown): OptionLeg[] {
     .filter((l) => Number.isFinite(l.strike) && l.strike > 0);
 }
 
-/** Chaîne brute de l'expiration la plus proche (là où se concentre le gamma). */
+/** Échéance Yahoo en secondes UTC, la plus proche par défaut. */
 export async function fetchOptionsChain(
-  symbol: string
+  symbol: string, expiration?: number
 ): Promise<OptionsChain | null> {
   const sym = symbol.trim().toUpperCase();
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -158,7 +161,7 @@ export async function fetchOptionsChain(
       res = await fetch(
         `https://query2.finance.yahoo.com/v7/finance/options/${encodeURIComponent(
           sym
-        )}?crumb=${encodeURIComponent(session.crumb)}`,
+        )}?crumb=${encodeURIComponent(session.crumb)}${expiration ? "&date=" + expiration : ""}`,
         {
           headers: {
             "User-Agent": yahooUserAgent(),
@@ -182,6 +185,7 @@ export async function fetchOptionsChain(
     } | null;
     const result = data?.optionChain?.result?.[0] as
       | {
+          expirationDates?: number[];
           quote?: { regularMarketPrice?: number; regularMarketTime?: number };
           options?: Array<{
             expirationDate?: number;
@@ -210,6 +214,8 @@ export async function fetchOptionsChain(
         ? new Date(marketMs).toISOString().slice(0, 10)
         : lastUsTradingDay(Date.now());
     return {
+      expirations: result.expirationDates,
+      marketTimeMs: marketMs,
       symbol: sym,
       spot,
       timeToExpiryYears: Math.max((expMs - Date.now()) / YEAR_MS, 1 / 365),

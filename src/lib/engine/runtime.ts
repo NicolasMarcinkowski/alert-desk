@@ -15,6 +15,13 @@ import { fetchDailyBars } from "@/lib/marketdata/bars";
 import { setBars, barsStale, pruneBars } from "@/lib/marketdata/bar-cache";
 import { getOptionsAnalysis } from "@/lib/marketdata/options-chain";
 import { formatOptionName } from "@/lib/utils/format";
+import { TAPE_SYMBOLS } from "@/lib/marketdata/tape";
+import { runPlanUpkeep } from "@/lib/plans/upkeep";
+import { maybeRecalibratePlans } from "@/lib/plans/recalibrate";
+import { pollRealQuotes, syncWantedOptions } from "@/lib/plans/real-quotes-job";
+import { maybeRunIdeas } from "@/lib/ideas/job";
+import { sendMorningBriefs } from "@/lib/plans/brief-job";
+import { setTrackedPlans, trackQuote } from "@/lib/plans/estimate-tracker";
 import {
   alertSymbols,
   evaluateQuote,
@@ -35,6 +42,8 @@ const BARS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 /** Coalescence des ticks : un broadcast SSE au plus toutes les 300 ms */
 const SSE_FLUSH_MS = 300;
 const WS_SLOTS = 50;
+/** Relève des primes réelles de la passerelle IBKR (fichier local, facultatif). */
+const REAL_QUOTES_POLL_MS = 3_000;
 
 interface EngineState {
   started: boolean;
@@ -48,6 +57,7 @@ interface EngineState {
   refreshTimer: ReturnType<typeof setInterval> | null;
   pollTimer: ReturnType<typeof setInterval> | null;
   flushTimer: ReturnType<typeof setInterval> | null;
+  realQuotesTimer: ReturnType<typeof setInterval> | null;
   /** Ticks en attente du prochain flush SSE (dernier tick par symbole) */
   tickBuffer: Map<string, Quote>;
   /** Re-priming REST quotidien des symboles websocket (prevClose frais) */
@@ -73,6 +83,7 @@ function state(): EngineState {
       refreshTimer: null,
       pollTimer: null,
       flushTimer: null,
+      realQuotesTimer: null,
       tickBuffer: new Map(),
       lastPrimeDayUtc: null,
       lastTickAt: null,
@@ -100,9 +111,10 @@ async function collectSubscriptions(): Promise<{
   refs: SymbolRef[];
   evaluatorPositions: EvaluatorPosition[];
 }> {
-  const [positions, watchlistItems, ruleSymbols] = await Promise.all([
+  const [positions, watchlistItems, ruleSymbols, plans] = await Promise.all([
     prisma.position.findMany({
       include: {
+        account: { select: { baseCurrency: true } },
         instrument: {
           select: {
             id: true,
@@ -121,6 +133,11 @@ async function collectSubscriptions(): Promise<{
     }),
     prisma.watchlistItem.findMany({ select: { symbol: true } }),
     alertSymbols(),
+    prisma.tradePlan.findMany({
+      where: { state: "OPEN" },
+      select: { symbol: true },
+      distinct: ["symbol"],
+    }),
   ]);
 
   const refs = new Map<string, SymbolRef>();
@@ -147,18 +164,20 @@ async function collectSubscriptions(): Promise<{
       avgCost: Number(p.avgCost),
       multiplier: Number(instr.multiplier),
       fxRateToBase: Number(p.fxRateToBase),
+      baseCurrency: p.account.baseCurrency,
       displayLabel:
         instr.secType === "OPT" ? formatOptionName(instr) : instr.symbol,
     });
   }
-  // Priorité 2 : symboles des règles d'alerte de prix
-  for (const symbol of ruleSymbols) {
+  // Priorité 2 : symboles des règles d'alerte de prix et sous-jacents des
+  // plans suivis (un plan sans objectif ni stop n'a aucune règle)
+  for (const symbol of [...ruleSymbols, ...plans.map((p) => p.symbol)]) {
     const ref: SymbolRef = { kind: "STK", symbol };
     if (!refs.has(cacheKey(ref))) refs.set(cacheKey(ref), ref);
   }
-  // Priorité 3 : watchlists (actions par ticker)
-  for (const item of watchlistItems) {
-    const ref: SymbolRef = { kind: "STK", symbol: item.symbol };
+  // Priorité 3 : watchlists (actions par ticker), puis le bandeau de séance
+  for (const symbol of [...watchlistItems.map((i) => i.symbol), ...TAPE_SYMBOLS]) {
+    const ref: SymbolRef = { kind: "STK", symbol };
     if (!refs.has(cacheKey(ref))) refs.set(cacheKey(ref), ref);
   }
 
@@ -186,9 +205,67 @@ async function refreshOptionsAnalyses(): Promise<void> {
   }
 }
 
+/** Plans ouverts à prime estimée, pour la mesure d'écart contre la cotation réelle. */
+async function trackEstimatedPlans(): Promise<void> {
+  const plans = await prisma.tradePlan.findMany({
+    where: { state: "OPEN", entryIv: { not: null } },
+    select: {
+      id: true,
+      userId: true,
+      symbol: true,
+      occSymbol: true,
+      strike: true,
+      expiry: true,
+      putCall: true,
+      entryIv: true,
+      currentIv: true,
+    },
+  });
+  setTrackedPlans(
+    plans.map((p) => ({
+      planId: p.id,
+      userId: p.userId,
+      symbol: p.symbol,
+      occSymbol: p.occSymbol,
+      contract: {
+        putCall: p.putCall,
+        strike: Number(p.strike),
+        expiry: p.expiry.toISOString().slice(0, 10),
+      },
+      iv: Number(p.currentIv ?? p.entryIv),
+    }))
+  );
+}
+
+/**
+ * Primes réelles de la passerelle IBKR : une cotation nouvelle d'un contrat
+ * suivi fait réévaluer les règles de son sous-jacent (dont les sorties sur
+ * prime) sans attendre son prochain tick.
+ */
+async function pollRealOptionQuotes(): Promise<void> {
+  try {
+    for (const symbol of await pollRealQuotes()) {
+      const quote = quoteCache.get(symbol);
+      if (quote) evaluateQuote(quote);
+    }
+  } catch (e) {
+    console.error("[plans] primes réelles:", e);
+  }
+}
+
 async function refreshSubscriptions(): Promise<void> {
   const s = state();
   try {
+    // Entretien des plans suivis d'abord : les alertes qu'il éteint sortent
+    // de l'évaluation dans ce même passage. Son échec ne bloque pas le moteur.
+    await runPlanUpkeep().catch((e) => console.error("[plans] entretien:", e));
+    await syncWantedOptions().catch((e) =>
+      console.error("[plans] contrats demandés à la passerelle IBKR:", e)
+    );
+    await sendMorningBriefs().catch((e) => console.error("[brief]:", e));
+    await trackEstimatedPlans().catch((e) => console.error("[plans] estimation:", e));
+    maybeRunIdeas();
+    maybeRecalibratePlans();
     const { refs: subs, evaluatorPositions } = await collectSubscriptions();
     s.subscriptions = subs;
     await loadAlertRules(evaluatorPositions);
@@ -279,6 +356,7 @@ export function startEngine(): void {
     s.tickBuffer.set(q.symbol, q);
     if (q.websocket) observeTrade(q);
     evaluateQuote(q);
+    trackQuote(q);
   });
 
   void refreshSubscriptions().then(() => pollOnce());
@@ -290,6 +368,10 @@ export function startEngine(): void {
     s.tickBuffer.clear();
     sseHub.broadcastQuotes(batch);
   }, SSE_FLUSH_MS);
+
+  if (process.env.IBKR_OWNER_EMAIL) {
+    s.realQuotesTimer = setInterval(() => void pollRealOptionQuotes(), REAL_QUOTES_POLL_MS);
+  }
 
   console.log("[engine] démarré (market data)");
 }

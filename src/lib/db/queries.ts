@@ -207,18 +207,7 @@ export interface RoundTripRow {
   rating: number | null;
 }
 
-export interface JournalKpis {
-  netRealizedBase: number;
-  feesBase: number;
-  closedCount: number;
-  winCount: number;
-  lossCount: number;
-}
-
-export async function getJournal(userId: string): Promise<{
-  trips: RoundTripRow[];
-  kpis: JournalKpis;
-}> {
+export async function getJournal(userId: string): Promise<RoundTripRow[]> {
   const accountIds = await userAccountIds(userId);
   const trips = await prisma.roundTrip.findMany({
     where: { brokerAccountId: { in: accountIds } },
@@ -236,7 +225,7 @@ export async function getJournal(userId: string): Promise<{
     take: 200,
   });
 
-  const rows: RoundTripRow[] = trips.map((t) => ({
+  return trips.map((t) => ({
     id: t.id,
     symbol: t.instrument.underlyingSymbol ?? t.instrument.symbol,
     optionLabel: t.instrument.secType === "OPT" ? t.instrument.symbol : null,
@@ -254,37 +243,6 @@ export async function getJournal(userId: string): Promise<{
     tags: t.tags,
     rating: t.rating,
   }));
-
-  // KPI globaux au niveau exécution (devise de base via fxRateToBase)
-  const executions = await prisma.execution.findMany({
-    where: { brokerAccountId: { in: accountIds } },
-    select: { fifoPnlRealized: true, commission: true, fxRateToBase: true },
-  });
-  let realized = 0;
-  let fees = 0;
-  for (const e of executions) {
-    const fx = Number(e.fxRateToBase);
-    if (e.fifoPnlRealized !== null) realized += Number(e.fifoPnlRealized) * fx;
-    fees += Math.abs(Number(e.commission)) * fx;
-  }
-
-  // WIN = P&L NET (frais déduits) positif — même sémantique que la table
-  // du journal et que les analytics
-  const closed = rows.filter((r) => r.status === "CLOSED");
-  const winCount = closed.filter(
-    (r) => (r.realizedPnl ?? 0) - r.commissions > 0
-  ).length;
-
-  return {
-    trips: rows,
-    kpis: {
-      netRealizedBase: realized - fees,
-      feesBase: fees,
-      closedCount: closed.length,
-      winCount,
-      lossCount: closed.length - winCount,
-    },
-  };
 }
 
 // ─── Dashboard ───────────────────────────────────────────────────

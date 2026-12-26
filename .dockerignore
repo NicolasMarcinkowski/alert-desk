@@ -11,3 +11,4 @@ docker-compose*.yaml
 data
 
 ibkr.env*
+ai-runner.env*

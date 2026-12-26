@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { PageTitle } from "@/components/ui/PagePlaceholder";
+import { Tabs } from "@/components/ui/Tabs";
 import {
   ConnectorsPanel,
   type ConnectorAccountView,
@@ -17,11 +17,10 @@ import { getHealthSnapshot } from "@/lib/ops/health";
 export const dynamic = "force-dynamic";
 
 const TABS = [
-  { key: "connecteurs", label: "Connecteurs" },
-  { key: "notifs", label: "Notifications" },
-  { key: "trading", label: "Trading" },
-  { key: "allowlist", label: "Allowlist" },
-  { key: "sante", label: "Santé" },
+  { key: "connecteurs", label: "Connecteurs", href: "/reglages?tab=connecteurs" },
+  { key: "notifs", label: "Notifications", href: "/reglages?tab=notifs" },
+  { key: "trading", label: "Trading", href: "/reglages?tab=trading" },
+  { key: "sante", label: "Santé", href: "/reglages?tab=sante" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -36,7 +35,6 @@ export default async function ReglagesPage({
   const tab: TabKey =
     tabParam === "notifs" ||
     tabParam === "trading" ||
-    tabParam === "allowlist" ||
     tabParam === "sante"
       ? tabParam
       : "connecteurs";
@@ -45,31 +43,16 @@ export default async function ReglagesPage({
     <div>
       <PageTitle
         title="Réglages"
-        subtitle="Connecteurs de plateformes · notifications · accès · santé"
+        subtitle="Connecteurs · notifications · trading · santé"
       />
 
-      <div className="mb-5 flex gap-1 border-b border-edge">
-        {TABS.map((t) => (
-          <Link
-            key={t.key}
-            href={`/reglages?tab=${t.key}`}
-            className={
-              tab === t.key
-                ? "border-b-2 border-accent px-3 py-2 text-sm font-medium text-accent"
-                : "px-3 py-2 text-sm text-ink-soft hover:text-ink"
-            }
-          >
-            {t.label}
-          </Link>
-        ))}
-      </div>
+      <Tabs tabs={TABS} active={tab} />
 
       {tab === "connecteurs" ? (
         <ConnectorsTab userId={session!.user.id} />
       ) : null}
       {tab === "notifs" ? <NotifsTab userId={session!.user.id} /> : null}
       {tab === "trading" ? <TradingTab userId={session!.user.id} /> : null}
-      {tab === "allowlist" ? <AllowlistTab /> : null}
       {tab === "sante" ? <HealthTab /> : null}
     </div>
   );
@@ -111,70 +94,38 @@ async function NotifsTab({ userId }: { userId: string }) {
     },
     discord: { configured: dbChannels.some((c) => c.type === "DISCORD") },
   };
-  return <NotificationsPanel channels={channels} />;
+  const [user, ideaRuns] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { morningBrief: true, aiIdeas: true },
+    }),
+    prisma.ideaRun.count(),
+  ]);
+  return (
+    <NotificationsPanel
+      channels={channels}
+      morningBrief={user?.morningBrief ?? true}
+      aiIdeas={user?.aiIdeas ?? false}
+      ideasAvailable={Boolean(process.env.ANTHROPIC_API_KEY) || ideaRuns > 0}
+    />
+  );
 }
 
 async function TradingTab({ userId }: { userId: string }) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { capital: true },
+    select: { capital: true, riskPerTradePct: true, maxOpenPlans: true },
   });
-  return <TradingPanel capital={user?.capital?.toString() ?? null} />;
+  return (
+    <TradingPanel
+      capital={user?.capital?.toString() ?? null}
+      riskPerTradePct={user?.riskPerTradePct.toString() ?? "2"}
+      maxOpenPlans={user?.maxOpenPlans ?? 3}
+    />
+  );
 }
 
 async function HealthTab() {
   const snapshot = await getHealthSnapshot();
   return <HealthPanel snapshot={snapshot} />;
-}
-
-function AllowlistTab() {
-  const emails = (process.env.ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-
-  return (
-    <div className="flex max-w-140 flex-col gap-3.5 rounded-xl border border-edge bg-surface p-4">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-semibold">
-          Emails autorisés (Google OAuth)
-        </span>
-        <span className="text-xs text-ink-mute">
-          Seuls ces comptes peuvent se connecter — toute autre adresse est
-          refusée, et une liste vide bloque tout le monde.
-        </span>
-      </div>
-      {emails.map((email) => (
-        <div
-          key={email}
-          className="flex items-center gap-2.5 rounded-lg border border-edge-soft bg-surface-2/50 px-3 py-2.5"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            className="text-gain"
-          >
-            <path d="M20 6L9 17l-5-5" />
-          </svg>
-          <span className="font-mono text-sm">{email}</span>
-        </div>
-      ))}
-      {emails.length === 0 && (
-        <p className="rounded-lg border border-loss/30 bg-loss/10 px-3 py-2 text-sm text-loss">
-          Aucun email autorisé — personne ne peut se connecter.
-        </p>
-      )}
-      <p className="text-xs leading-relaxed text-ink-mute">
-        Cette liste est gérée par la variable{" "}
-        <span className="font-mono text-ink-soft">ALLOWED_EMAILS</span> du
-        serveur (fichier <span className="font-mono text-ink-soft">.env</span>
-        ) : la modifier ici serait moins sûr qu&apos;un accès au serveur.
-        Retirer un email révoque sa session immédiatement.
-      </p>
-    </div>
-  );
 }

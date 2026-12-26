@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { getRuleStudies } from "@/lib/rules/queries";
-export const dynamic = "force-dynamic";
+import { Stamp } from "@/components/ui/Stamp";
+
 const verdicts = {
   VALIDEE: "Validée historiquement",
   EN_OBSERVATION: "En observation",
@@ -23,11 +25,11 @@ function result(v: number | null, unit = "R") {
     </span>
   );
 }
-export default async function Classement() {
+/** Onglet « Règles » de la page Signaux : les 21 règles et leur étude sur dix ans. */
+export async function RulesTab() {
   const studies = await getRuleStudies();
   return (
-    <main className="space-y-4">
-      <h1 className="text-2xl font-bold tracking-tight">Ce qui marche</h1>
+    <div className="space-y-4">
       {!studies.length ? (
         <p className="rounded-xl border border-edge bg-surface p-6 text-ink-soft">
           La première étude est en attente. Le classement apparaîtra ici dès la
@@ -35,6 +37,61 @@ export default async function Classement() {
         </p>
       ) : (
         <>
+          <section>
+            <h2 className="text-lg font-semibold">
+              {studies.length} règles étudiées sur dix ans
+            </h2>
+            <div className="mt-3 grid border-y border-edge sm:grid-cols-3">
+              {(
+                [
+                  ["VALIDEE", "accent", "Validée", "Recommande : notifiée et mise en avant."],
+                  ["EN_OBSERVATION", "warn", "En observation", "Suivie en silence, jamais notifiée."],
+                  ["NON_CONCLUANTE", "mute", "Non concluante", "Aucun avantage sur une entrée quelconque."],
+                ] as const
+              ).map(([verdict, tone, label, text]) => (
+                <div
+                  key={verdict}
+                  className="flex items-center gap-4 border-edge py-3.5 sm:border-l sm:px-5 sm:first:border-l-0 sm:first:pl-0"
+                >
+                  <span className="font-mono text-[40px] font-medium leading-none tabular-nums">
+                    {studies.filter((s) => s.verdict === verdict).length}
+                  </span>
+                  <span className="flex flex-col items-start gap-1.5">
+                    <Stamp tone={tone}>{label}</Stamp>
+                    <span className="text-[13px] text-ink-soft">{text}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[13px]">
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-ink-soft">
+                Ce qui t&apos;arrive
+              </span>
+              {["Signal à la clôture", "Règle validée ?", "Notification", "Tes règles avant d'acheter"].map(
+                (step, i) => (
+                  <span key={step} className="inline-flex items-center gap-2.5">
+                    {i > 0 && (
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden
+                        className="text-ink-soft"
+                      >
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                    )}
+                    <span className="rounded-md border border-edge px-2.5 py-1">{step}</span>
+                  </span>
+                )
+              )}
+            </p>
+          </section>
           <aside className="rounded-xl bg-accent/5 p-4 text-sm text-ink-soft">
             <strong className="text-ink">Comment lire</strong> · 1 R correspond
             au risque initial.
@@ -42,7 +99,10 @@ export default async function Classement() {
             L’avantage compare la règle à une entrée quelconque à titre, sens,
             régime et plan identiques.
             <br />
-            Les deux dernières années servent de test séparé.
+            Les deux dernières années servent de test séparé.{" "}
+            <Link href="/labo?source=SETUPS" className="text-accent">
+              Mesures détaillées des signaux →
+            </Link>
           </aside>
           {studies.map((s) => {
             const a = s.overall;
@@ -147,6 +207,6 @@ export default async function Classement() {
           })}
         </>
       )}
-    </main>
+    </div>
   );
 }

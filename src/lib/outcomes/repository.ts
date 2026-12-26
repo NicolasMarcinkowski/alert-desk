@@ -134,7 +134,12 @@ function entryRuleOf(row: {
       windowDays: row.entryWindowDays,
     };
   }
-  return { kind: row.entryRule === "next_open" ? "next_open" : "signal_close" };
+  return {
+    kind:
+      row.entryRule === "next_open" || row.entryRule === "next_session_open"
+        ? row.entryRule
+        : "signal_close",
+  };
 }
 
 const num = (v: number | null) => (v === null ? null : v.toFixed(6));

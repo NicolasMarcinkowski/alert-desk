@@ -1,18 +1,17 @@
+// Principal = l'usage quotidien ; Recherche = signaux et outils d'étude.
+// Le Laboratoire (/labo) n'a pas d'entrée : on y arrive depuis Signaux et Radar.
 export const MAIN = [
   { href: "/", label: "Accueil" },
-  { href: "/setups", label: "Recommandations" },
-  { href: "/classement", label: "Classement" },
   { href: "/positions", label: "Positions" },
   { href: "/journal", label: "Journal" },
   { href: "/alertes", label: "Alertes" },
+  { href: "/watchlist", label: "Watchlist" },
 ] as const;
-export const MORE = [
+export const RESEARCH = [
+  { href: "/setups", label: "Signaux" },
   { href: "/opportunites", label: "Opportunités" },
   { href: "/radar", label: "Radar" },
-  { href: "/labo", label: "Laboratoire" },
   { href: "/options", label: "Options" },
-  { href: "/watchlist", label: "Watchlist" },
-  { href: "/analytics", label: "Analytics" },
 ] as const;
 export const SETTINGS = { href: "/reglages", label: "Réglages" } as const;
 

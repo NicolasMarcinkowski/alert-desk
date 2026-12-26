@@ -1,10 +1,10 @@
 /**
  * Greeks Black-Scholes — fonctions PURES (aucune I/O).
  *
- * On dispose de l'IV (fournie par la chaîne d'options) : on en dérive gamma
- * et delta plutôt que de résoudre l'IV. Modèle sans dividende (approximation
- * acceptable pour SPY/QQQ à courte échéance ; le dividende décale surtout le
- * niveau, pas la forme du profil de gamma).
+ * Gamma et delta se dérivent d'une IV connue (chaîne d'options) ; `price` et
+ * `impliedVol` servent à estimer la prime d'un contrat suivi depuis le cours
+ * du sous-jacent. Modèle sans dividende (approximation acceptable à courte
+ * échéance ; le dividende décale surtout le niveau, pas la forme).
  *
  * Conventions : S=sous-jacent, K=strike, T=années jusqu'à expiration,
  * r=taux sans risque (décimal), sigma=IV (décimal, ex. 0.18 pour 18 %).
@@ -68,4 +68,56 @@ export function delta(
   }
   const nd1 = normCdf(d1(S, K, T, r, sigma));
   return isCall ? nd1 : nd1 - 1;
+}
+
+/**
+ * Prix Black-Scholes (call ou put). Entrées dégénérées (T ou sigma ≤ 0) :
+ * valeur intrinsèque.
+ */
+export function price(
+  S: number,
+  K: number,
+  T: number,
+  r: number,
+  sigma: number,
+  isCall: boolean
+): number {
+  if (S <= 0 || K <= 0) return 0;
+  if (T <= 0 || sigma <= 0) return Math.max(0, isCall ? S - K : K - S);
+  const a = d1(S, K, T, r, sigma);
+  const b = a - sigma * Math.sqrt(T);
+  const discK = K * Math.exp(-r * T);
+  return isCall
+    ? S * normCdf(a) - discK * normCdf(b)
+    : discK * normCdf(-b) - S * normCdf(-a);
+}
+
+/** Bornes de recherche de la volatilité implicite (1 % à 500 %). */
+const IV_MIN = 0.01;
+const IV_MAX = 5;
+
+/**
+ * Volatilité implicite d'une prime, par dichotomie (le prix croît avec la
+ * volatilité). `null` si la prime sort des bornes atteignables : sous la
+ * valeur intrinsèque, ou au-delà de ce que donne 500 % de volatilité.
+ */
+export function impliedVol(
+  premium: number,
+  S: number,
+  K: number,
+  T: number,
+  r: number,
+  isCall: boolean
+): number | null {
+  if (premium <= 0 || S <= 0 || K <= 0 || T <= 0) return null;
+  if (premium < price(S, K, T, r, IV_MIN, isCall)) return null;
+  if (premium > price(S, K, T, r, IV_MAX, isCall)) return null;
+  let lo = IV_MIN;
+  let hi = IV_MAX;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (price(S, K, T, r, mid, isCall) < premium) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }

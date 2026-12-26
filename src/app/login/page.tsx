@@ -29,7 +29,7 @@ export default async function LoginPage({
         <div className="rounded-xl border border-edge bg-surface p-6">
           <h2 className="mb-1 text-base font-semibold">Connexion</h2>
           <p className="mb-5 text-sm text-ink-soft">
-            Accès restreint à l&apos;allowlist configurée dans les réglages.
+            Accès réservé aux adresses autorisées sur le serveur.
             L&apos;authentification est déléguée à Google.
           </p>
 

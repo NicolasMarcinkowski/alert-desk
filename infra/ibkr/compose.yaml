@@ -2,6 +2,7 @@ services:
   app:
     volumes:
       - market-quotes:/quotes:ro
+      - market-wanted:/wanted
     environment:
       IBKR_OWNER_EMAIL: ${IBKR_OWNER_EMAIL:?Set IBKR_OWNER_EMAIL on NAS}
   gateway:
@@ -23,7 +24,9 @@ services:
     networks: [ibkr]
     volumes:
       - market-quotes:/quotes
+      - market-wanted:/wanted:ro
 volumes:
   market-quotes:
+  market-wanted:
 networks:
   ibkr:

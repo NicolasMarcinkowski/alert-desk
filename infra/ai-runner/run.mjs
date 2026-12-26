@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+/**
+ * Lanceur des idées IA sur abonnement (sans clé d'API).
+ *
+ * L'app prépare la consigne du matin et contrôle les réponses ; ce lanceur ne
+ * fait que le trajet entre les deux : il prend la consigne par la route
+ * `/api/admin/ideas`, la donne à Claude Code (`claude -p`) et à Codex
+ * (`codex exec`) connectés chacun à l'abonnement de leur titulaire, puis
+ * rapporte la réponse. Les deux lignes de commande tournent sans outil, dans
+ * un dossier vide, avec un environnement réduit : elles ne voient ni le jeton
+ * de l'app, ni une clé d'API (qui facturerait l'appel au lieu de l'abonnement).
+ *
+ * Usage :
+ *   node run.mjs loop                       passe toutes les 5 minutes, n'appelle un modèle
+ *                                           que si l'app dit qu'un passage est à faire
+ *   node run.mjs once <claude|codex|all>    un passage tout de suite (--force : hors créneau,
+ *                                           demande le jeton d'administration)
+ *   node run.mjs check                      versions, connexions et accès à l'app
+ *   node run.mjs codex-login                connexion de Codex par code (machine sans navigateur)
+ */
+
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const APP_URL = (process.env.APP_URL ?? "http://app:3000").replace(/\/$/, "");
+const RUNNER_TOKEN = process.env.IDEAS_RUNNER_TOKEN || "";
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+const PROVIDERS = (process.env.AI_PROVIDERS ?? "claude,codex")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s === "claude" || s === "codex");
+const LOOP_MS = 5 * 60_000;
+const CLI_TIMEOUT_MS = 5 * 60_000;
+const MAX_TRIES_PER_DAY = 3;
+/** Quota de l'abonnement épuisé : inutile de réessayer le même jour. */
+const QUOTA = /usage limit|out of credits|session limit|weekly limit|rate limit/i;
+
+const log = (...parts) => console.log(new Date().toISOString(), ...parts);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function api(body) {
+  // Le jeton du lanceur ne peut pas forcer un passage : il faut alors celui de l'administration
+  const token = (body.force && ADMIN_TOKEN) || RUNNER_TOKEN || ADMIN_TOKEN;
+  const res = await fetch(`${APP_URL}/api/admin/ideas`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5 * 60_000),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(`app : HTTP ${res.status}${data?.error ? ` (${data.error})` : ""}`);
+  return data;
+}
+
+/** Environnement de la ligne de commande : le strict nécessaire, jamais un jeton de l'app ni une clé d'API. */
+function cliEnv(keep, extra = {}) {
+  const env = {};
+  for (const key of ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ", "TMPDIR", ...keep]) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return { ...env, ...extra };
+}
+
+function run(command, args, { input = "", env, cwd, inherit = false }) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      env,
+      cwd,
+      stdio: inherit ? "inherit" : ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), CLI_TIMEOUT_MS);
+    child.stdout?.on("data", (d) => (stdout += d));
+    child.stderr?.on("data", (d) => (stderr += d));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ code: -1, stdout, stderr: `${command} introuvable ou non lancé : ${e.message}` });
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code: signal ? -1 : code, stdout, stderr: signal ? `interrompu (${signal})` : stderr });
+    });
+    if (!inherit) child.stdin.end(input);
+  });
+}
+
+const lastLine = (text) => text.trim().split("\n").filter(Boolean).pop()?.slice(0, 300) ?? "";
+
+async function callClaude(prompt, schema, cwd) {
+  const args = [
+    "-p",
+    "--output-format", "json",
+    "--json-schema", JSON.stringify(schema),
+    "--system-prompt", prompt.system,
+    "--tools", "",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--setting-sources", "",
+  ];
+  if (process.env.CLAUDE_MODEL) args.push("--model", process.env.CLAUDE_MODEL);
+  const { code, stdout, stderr } = await run("claude", args, {
+    input: prompt.user,
+    cwd,
+    env: cliEnv(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"], {
+      DISABLE_AUTOUPDATER: "1",
+      DISABLE_TELEMETRY: "1",
+      CLAUDE_CODE_MAX_RETRIES: "2",
+    }),
+  });
+  let result = null;
+  try {
+    result = JSON.parse(stdout);
+  } catch {
+    // sortie non JSON : erreur d'option ou de lancement
+  }
+  // Plusieurs modèles peuvent figurer dans le décompte : celui qui a écrit la réponse est celui qui a le plus produit
+  const used = Object.entries(result?.modelUsage ?? {}).sort(
+    (a, b) => (b[1]?.outputTokens ?? 0) - (a[1]?.outputTokens ?? 0)
+  )[0]?.[0];
+  const model = used ?? process.env.CLAUDE_MODEL ?? "modèle par défaut";
+  const label = `${model} (Claude Code)`;
+  if (!result) throw Object.assign(new Error(lastLine(stderr) || `claude : code ${code}`), { label });
+  if (result.is_error || !result.structured_output) {
+    const why = result.result || result.subtype || `code ${code}`;
+    throw Object.assign(new Error(String(why).slice(0, 300)), { label });
+  }
+  const u = result.usage ?? {};
+  return {
+    model: label,
+    output: result.structured_output,
+    inputTokens:
+      (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
+    outputTokens: u.output_tokens ?? 0,
+  };
+}
+
+async function callCodex(prompt, schema, cwd) {
+  const schemaFile = path.join(cwd, "schema.json");
+  const outFile = path.join(cwd, "answer.json");
+  await writeFile(schemaFile, JSON.stringify(schema));
+  const args = [
+    "exec", "-",
+    "--skip-git-repo-check",
+    "--ephemeral",
+    "--sandbox", process.env.CODEX_SANDBOX ?? "read-only",
+    "--web-search", "disabled",
+    "--no-read-memories",
+    "--no-subagents",
+    "-c", 'approval_policy="never"',
+    "--json",
+    "--output-schema", schemaFile,
+    "-o", outFile,
+    "-C", cwd,
+  ];
+  if (process.env.CODEX_MODEL) args.push("-m", process.env.CODEX_MODEL);
+  if (process.env.CODEX_EFFORT) args.push("--effort", process.env.CODEX_EFFORT);
+  const { code, stdout, stderr } = await run("codex", args, {
+    // Codex n'a pas de consigne système séparée : elle précède le tableau
+    input: `${prompt.system}\n\n${prompt.user}`,
+    cwd,
+    env: cliEnv(["CODEX_HOME"]),
+  });
+  const label = `${process.env.CODEX_MODEL ?? "modèle par défaut"} (Codex)`;
+  let error = "";
+  let usage = {};
+  let message = "";
+  for (const line of stdout.split("\n")) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (event.type === "error") error = event.message ?? error;
+    if (event.type === "turn.failed") error = event.error?.message ?? error;
+    if (event.type === "turn.completed") usage = event.usage ?? {};
+    if (event.type === "item.completed" && event.item?.type === "agent_message") {
+      message = event.item.text ?? message;
+    }
+  }
+  if (code !== 0 || error) {
+    throw Object.assign(new Error((error || lastLine(stderr) || `codex : code ${code}`).slice(0, 300)), { label });
+  }
+  const text = (await readFile(outFile, "utf8").catch(() => "")) || message;
+  let output;
+  try {
+    output = JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error("réponse de Codex illisible"), { label });
+  }
+  return {
+    model: label,
+    output,
+    inputTokens: usage.input_tokens ?? 0,
+    outputTokens: usage.output_tokens ?? 0,
+  };
+}
+
+const CALLERS = { claude: callClaude, codex: callCodex };
+const tries = new Map();
+const lastDetail = new Map();
+
+/** Un passage pour un auteur. Rend false s'il n'y avait rien à faire. */
+async function pass(provider, { force = false } = {}) {
+  if (!force) {
+    const status = await api({ status: true, provider });
+    if (!status.due) {
+      if (lastDetail.get(provider) !== status.detail) log(provider, "·", status.detail);
+      lastDetail.set(provider, status.detail);
+      return false;
+    }
+    lastDetail.delete(provider);
+    const day = new Date().toISOString().slice(0, 10);
+    const t = tries.get(provider);
+    const count = t?.day === day ? t.count : 0;
+    if (count >= MAX_TRIES_PER_DAY) return false;
+    tries.set(provider, { day, count: count + 1 });
+  }
+  const dry = await api({ dryRun: true, provider });
+  if (dry.status !== "dry-run") {
+    log(provider, "· consigne indisponible :", dry.detail ?? dry.status);
+    return false;
+  }
+  const cwd = await mkdtemp(path.join(tmpdir(), `ideas-${provider}-`));
+  try {
+    let body;
+    try {
+      const r = await CALLERS[provider](dry.prompt, dry.schema, cwd);
+      body = {
+        answer: {
+          provider,
+          model: r.model,
+          ...r.output,
+          inputTokens: r.inputTokens,
+          outputTokens: r.outputTokens,
+        },
+      };
+    } catch (e) {
+      log(provider, "· appel en échec :", e.message);
+      if (QUOTA.test(e.message)) {
+        tries.set(provider, { day: new Date().toISOString().slice(0, 10), count: MAX_TRIES_PER_DAY });
+      }
+      body = { failure: { provider, model: e.label ?? provider, error: e.message } };
+    }
+    const result = await api({ ...body, force });
+    log(
+      provider,
+      "·",
+      result.status,
+      result.status === "done"
+        ? `${result.proposed} proposée(s), ${result.kept} retenue(s)`
+        : (result.detail ?? "")
+    );
+    return true;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+async function check() {
+  for (const [name, args, env] of [
+    ["claude", ["--version"], cliEnv([])],
+    ["claude", ["auth", "status"], cliEnv(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"])],
+    ["codex", ["--version"], cliEnv([])],
+    ["codex", ["login", "status"], cliEnv(["CODEX_HOME"])],
+  ]) {
+    const r = await run(name, args, { env });
+    const said = (r.stdout || r.stderr).replace(/\s+/g, " ").trim().slice(0, 160);
+    log(`${name} ${args.join(" ")} →`, r.code === 0 ? "ok" : `code ${r.code}`, said);
+  }
+  for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY"]) {
+    if (process.env[key]) log(`${key} est défini ici : il n'est PAS transmis aux lignes de commande`);
+  }
+  for (const provider of PROVIDERS) {
+    try {
+      const s = await api({ status: true, provider });
+      log(`app · ${provider} →`, s.due ? "passage à faire" : s.detail);
+    } catch (e) {
+      log(`app · ${provider} →`, e.message);
+    }
+  }
+}
+
+const [mode = "loop", target = "all", ...rest] = process.argv.slice(2);
+if (mode === "check") {
+  await check();
+} else if (mode === "codex-login") {
+  const r = await run("codex", ["login", "--device-auth"], { env: cliEnv(["CODEX_HOME"]), inherit: true });
+  process.exit(r.code === 0 ? 0 : 1);
+} else if (mode === "once") {
+  const force = rest.includes("--force") || target === "--force";
+  let failed = false;
+  for (const provider of PROVIDERS.filter((p) => target === "all" || target === "--force" || p === target)) {
+    await pass(provider, { force }).catch((e) => {
+      failed = true;
+      log(provider, "·", e.message);
+    });
+  }
+  process.exit(failed ? 1 : 0);
+} else if (mode === "loop") {
+  if (!RUNNER_TOKEN && !ADMIN_TOKEN) {
+    log("IDEAS_RUNNER_TOKEN absent : rien à faire");
+    process.exit(1);
+  }
+  log(`lanceur démarré · ${PROVIDERS.join(", ")} · app ${APP_URL}`);
+  for (;;) {
+    for (const provider of PROVIDERS) {
+      await pass(provider).catch((e) => log(provider, "·", e.message));
+    }
+    await sleep(LOOP_MS);
+  }
+} else {
+  console.error("usage : run.mjs loop | once <claude|codex|all> [--force] | check | codex-login");
+  process.exit(2);
+}

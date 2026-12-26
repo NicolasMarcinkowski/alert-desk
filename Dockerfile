@@ -55,9 +55,12 @@ RUN printf '%s\n' \
     chmod +x /app/start.sh
 
 # Utilisateur non-root (même pattern que palato-scoring)
+# /wanted : contrats d'options demandés à la passerelle IBKR facultative — le
+# volume qui s'y monte hérite du propriétaire du dossier de l'image.
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs && \
-    chown -R nextjs:nodejs /app
+    mkdir /wanted && \
+    chown -R nextjs:nodejs /app /wanted
 USER nextjs
 
 EXPOSE 3000

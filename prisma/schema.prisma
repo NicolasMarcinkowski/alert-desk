@@ -36,12 +36,22 @@ model User {
   createdAt     DateTime  @default(now()) @map("created_at")
   /// Capital de référence pour le sizing des setups (devise de base, saisi par l'utilisateur)
   capital       Decimal?  @db.Decimal(18, 4)
+  /// Règles de risque personnelles, contrôlées quand l'utilisateur déclare un plan suivi
+  riskPerTradePct Decimal @default(2) @map("risk_per_trade_pct") @db.Decimal(6, 3)
+  maxOpenPlans    Int     @default(3) @map("max_open_plans")
+  /// Brief du matin (plans, échéances, risque) sur les canaux de notification
+  morningBrief    Boolean @default(true) @map("morning_brief")
+  /// Jour de bourse NY du dernier brief envoyé (yyyy-mm-dd) : un seul envoi par jour
+  briefSentDay    String? @map("brief_sent_day")
+  /// Reçoit les alertes d'entrée des idées IA à l'essai (désactivé par défaut)
+  aiIdeas         Boolean @default(false) @map("ai_ideas")
 
   accounts             Account[]
   sessions             Session[]
   brokerAccounts         BrokerAccount[]
   watchlists           Watchlist[]
   alertRules           AlertRule[]
+  tradePlans           TradePlan[]
   notificationChannels NotificationChannel[]
 
   @@map("users")
@@ -226,6 +236,8 @@ model AlertRule {
   rearmAt         DateTime?     @map("rearm_at")
   lastTriggeredAt DateTime?     @map("last_triggered_at")
   lastValue       Decimal?      @map("last_value") @db.Decimal(18, 6)
+  /// Au-delà, la règle n'est plus évaluée et passe DISABLED (null = sans limite)
+  expiresAt       DateTime?     @map("expires_at")
   notifyTelegram  Boolean       @default(true) @map("notify_telegram")
   notifyDiscord   Boolean       @default(false) @map("notify_discord")
   createdAt       DateTime      @default(now()) @map("created_at")
@@ -256,6 +268,131 @@ model AlertEvent {
   @@index([alertRuleId, triggeredAt])
   @@index([triggeredAt])
   @@map("alert_events")
+  @@schema("app")
+}
+
+/// Plan suivi : une idée que l'utilisateur déclare avoir prise en option.
+/// Ses alertes de sortie sont des AlertRule marquées `managedBy: "plans"`.
+model TradePlan {
+  id               String          @id @default(uuid())
+  userId           String          @map("user_id")
+  origin           TradePlanOrigin
+  /// setups.id ou alert_events.id selon l'origine
+  originId         String?         @map("origin_id")
+  /// Sous-jacent
+  symbol           String
+  strike           Decimal         @db.Decimal(18, 6)
+  expiry           DateTime        @db.Date
+  putCall          PutCall         @map("put_call")
+  occSymbol        String          @map("occ_symbol")
+  quantity         Decimal         @db.Decimal(18, 4)
+  /// Prime payée déclarée, par action
+  entryPremium     Decimal         @map("entry_premium") @db.Decimal(18, 6)
+  /// Cours du sous-jacent à la déclaration (null si aucun cours disponible)
+  entrySpot        Decimal?        @map("entry_spot") @db.Decimal(18, 6)
+  /// Volatilité implicite figée à la déclaration, qui sert à estimer la prime ;
+  /// null = contrat dont la prime n'est pas estimée (garde-fous de `estimate.ts`)
+  entryIv          Decimal?        @map("entry_iv") @db.Decimal(10, 6)
+  /// Volatilité recalée sur la cotation de clôture du contrat ; null tant
+  /// qu'aucun recalage n'a réussi (l'estimation utilise alors `entryIv`)
+  currentIv        Decimal?        @map("current_iv") @db.Decimal(10, 6)
+  /// Jour de bourse de la cotation du dernier recalage
+  ivDay            DateTime?       @map("iv_day") @db.Date
+  declaredAt       DateTime        @default(now()) @map("declared_at")
+  /// Plan de sortie figé à la déclaration, sur le cours du sous-jacent
+  targetSpot       Decimal?        @map("target_spot") @db.Decimal(18, 6)
+  stopSpot         Decimal?        @map("stop_spot") @db.Decimal(18, 6)
+  exitBy           DateTime?       @map("exit_by") @db.Date
+  exitByNotifiedAt DateTime?       @map("exit_by_notified_at")
+  state            TradePlanState  @default(OPEN)
+  closedAt         DateTime?       @map("closed_at")
+  /// Ordre réel rattaché après import (null tant qu'il n'est pas arrivé)
+  roundTripId      String?         @unique @map("round_trip_id")
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roundTrip RoundTrip? @relation(fields: [roundTripId], references: [id], onDelete: SetNull)
+
+  @@index([userId, state])
+  @@map("trade_plans")
+  @@schema("app")
+}
+
+/// Passage quotidien du modèle d'IA qui propose des idées d'entrée : une
+/// ligne par jour de bourse NY (la clé primaire garantit un seul passage).
+model IdeaRun {
+  day           String
+  /// Auteur des idées : "claude" ou "codex" — un passage par jour chacun
+  provider      String
+  status        IdeaRunStatus @default(PENDING)
+  startedAt     DateTime      @default(now()) @map("started_at")
+  finishedAt    DateTime?     @map("finished_at")
+  /// Modèle demandé puis, s'il diffère, modèle qui a réellement répondu
+  model         String
+  promptVersion Int           @map("prompt_version")
+  inputTokens   Int?          @map("input_tokens")
+  outputTokens  Int?          @map("output_tokens")
+  /// Lecture du marché rendue par le modèle
+  summary       String?
+  proposed      Int           @default(0)
+  /// Idées écartées par les contrôles de l'app : [{ symbol, reason }]
+  rejected      Json?
+  error         String?
+
+  ideas Idea[]
+
+  @@id([day, provider])
+  @@map("idea_runs")
+  @@schema("app")
+}
+
+/// Idée d'entrée conditionnelle proposée par l'IA et acceptée par les
+/// contrôles de l'app. À l'essai : jamais une recommandation (invariant 9).
+model Idea {
+  id             String         @id @default(uuid())
+  runDay         String         @map("run_day")
+  provider       String
+  symbol         String
+  direction      SetupDirection
+  /// Franchi dans le sens de l'idée : au-dessus pour un call, en dessous pour un put
+  entryLevel     Decimal        @map("entry_level") @db.Decimal(18, 6)
+  targetSpot     Decimal        @map("target_spot") @db.Decimal(18, 6)
+  stopSpot       Decimal        @map("stop_spot") @db.Decimal(18, 6)
+  /// Dernier jour de bourse où l'entrée est surveillée
+  validUntil     DateTime       @map("valid_until") @db.Date
+  thesis         String
+  /// Dernière clôture connue du modèle
+  spotAtCreation Decimal        @map("spot_at_creation") @db.Decimal(18, 6)
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  run IdeaRun @relation(fields: [runDay, provider], references: [day, provider], onDelete: Cascade)
+
+  @@index([symbol, validUntil])
+  @@map("ideas")
+  @@schema("app")
+}
+
+enum IdeaRunStatus {
+  PENDING
+  DONE
+  REFUSED
+  ERROR
+
+  @@schema("app")
+}
+
+enum TradePlanOrigin {
+  SETUP
+  ALERT
+  MANUAL
+
+  @@schema("app")
+}
+
+enum TradePlanState {
+  OPEN
+  CLOSED
+  EXPIRED
+
   @@schema("app")
 }
 
@@ -524,6 +661,7 @@ model RoundTrip {
   account    BrokerAccount @relation(fields: [brokerAccountId], references: [id], onDelete: Cascade)
   instrument Instrument  @relation(fields: [instrumentId], references: [id])
   executions Execution[]
+  tradePlan  TradePlan?
 
   @@unique([brokerAccountId, openExecutionKey])
   @@index([brokerAccountId, status])
@@ -887,6 +1025,7 @@ model IntradayBar {
 enum OutcomeSource {
   RADAR
   SETUPS
+  IDEAS
   OPPORTUNITY
 
   @@schema("app")
@@ -948,7 +1087,7 @@ model SignalOutcome {
   regime           MarketRegime
   /// Instant de détection EFFECTIVE (pas la fin de bougie) — base de next_open
   detectedAt       DateTime      @map("detected_at")
-  /// "signal_close" | "next_open" | "level_cross"
+  /// "signal_close" | "next_open" | "next_session_open" | "level_cross"
   entryRule        String        @map("entry_rule")
   entryLevel       Decimal?      @map("entry_level") @db.Decimal(18, 6)
   entryWindowDays  Int           @default(0) @map("entry_window_days")
@@ -1014,6 +1153,7 @@ model RuleStudyRecord {
   @@schema("app")
 }
 
+/// Première observation nightly du contrat standard pour cette séance.
 /// Seules les cassures publiques (userId null) alimentent le laboratoire partagé.
 model Opportunity {
   id              String   @id

@@ -10,7 +10,7 @@ import { auth } from "@/lib/auth";
 
 export function validateAuthToken(
   request: Request,
-  envVar: "CRON_SECRET" | "ADMIN_TOKEN"
+  envVar: "CRON_SECRET" | "ADMIN_TOKEN" | "IDEAS_RUNNER_TOKEN"
 ): boolean {
   const secret = process.env[envVar];
   if (!secret) return false;

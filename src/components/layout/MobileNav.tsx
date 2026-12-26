@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { MAIN, MORE, SETTINGS, isNavActive } from "./nav-links";
+import { MAIN, RESEARCH, SETTINGS, isNavActive } from "./nav-links";
 
 const iconProps = {
   width: 20,
@@ -16,7 +16,7 @@ const iconProps = {
   strokeLinejoin: "round" as const,
 };
 
-const NAV_MOBILE_MORE = [...MORE, SETTINGS];
+const NAV_MOBILE_MORE = [...RESEARCH, SETTINGS];
 const ITEMS = MAIN;
 export function MobileNav({ alertCount = 0 }: { alertCount?: number }) {
   const pathname = usePathname();

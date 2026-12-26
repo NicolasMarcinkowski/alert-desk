@@ -1,11 +1,9 @@
 import Link from "next/link";
-import { auth } from "@/lib/auth";
 import {
   getAnalytics,
   PERIODS,
   type AnalyticsPeriod,
 } from "@/lib/db/analytics";
-import { PageTitle } from "@/components/ui/PagePlaceholder";
 import { Card } from "@/components/ui/Card";
 import { KpiTile } from "@/components/ui/KpiTile";
 import { EquityDrawdown } from "@/components/analytics/EquityDrawdown";
@@ -17,36 +15,35 @@ import {
   formatSignedMoney,
 } from "@/lib/utils/format";
 
-export const dynamic = "force-dynamic";
-
-export default async function AnalyticsPage({
-  searchParams,
+/** Onglet « Performance » du Journal : statistiques des trades clôturés sur une période. */
+export async function PerformanceTab({
+  userId,
+  period: periodParam,
 }: {
-  searchParams: Promise<{ period?: string }>;
+  userId: string;
+  period?: string;
 }) {
-  const session = await auth();
-  const { period: periodParam } = await searchParams;
   const period = (
     PERIODS.some((p) => p.key === periodParam) ? periodParam : "all"
   ) as AnalyticsPeriod;
 
-  const data = await getAnalytics(session!.user.id, period);
+  const data = await getAnalytics(userId, period);
   const { kpis } = data;
   const ccy = data.baseCurrency;
   const has = kpis.tradeCount > 0;
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <PageTitle
-          title="Analytics"
-          subtitle={`Calculé sur ${kpis.tradeCount} trade${kpis.tradeCount > 1 ? "s" : ""} clôturé${kpis.tradeCount > 1 ? "s" : ""} uniquement · net de frais · sans ratio de Sharpe`}
-        />
-        <div className="mb-5 flex gap-1 rounded-lg border border-edge bg-surface p-1">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-ink-soft">
+          {kpis.tradeCount} trade{kpis.tradeCount > 1 ? "s" : ""} clôturé
+          {kpis.tradeCount > 1 ? "s" : ""} · net de frais
+        </p>
+        <div className="flex gap-1 rounded-lg border border-edge bg-surface p-1">
           {PERIODS.map((p) => (
             <Link
               key={p.key}
-              href={`/analytics?period=${p.key}`}
+              href={`/journal?tab=performance&period=${p.key}`}
               className={`rounded-md px-3 py-1 text-xs font-medium ${
                 period === p.key
                   ? "bg-accent/15 text-accent"
@@ -154,7 +151,7 @@ export default async function AnalyticsPage({
         <Card title="P&L net par sous-jacent">
           <BarList items={data.byUnderlying} currency={ccy} />
         </Card>
-        <Card title="P&L net par stratégie" subtitle="Renseigne la stratégie dans le détail d'un trade (Journal)">
+        <Card title="P&L net par stratégie" subtitle="Renseigne la stratégie dans le détail d'un trade (onglet Trades)">
           <BarList items={data.byStrategy} currency={ccy} />
         </Card>
       </div>

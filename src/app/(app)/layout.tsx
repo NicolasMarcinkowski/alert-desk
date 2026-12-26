@@ -15,9 +15,22 @@ export default async function AppLayout({
     redirect("/login");
   }
 
-  const alertCount = await prisma.alertRule.count({
-    where: { userId: session.user.id, state: "ARMED" },
-  });
+  // Les alertes des plans suivis et des idées IA ne sont pas listées dans
+  // /alertes : elles ne comptent pas dans la pastille du menu.
+  const armed = { userId: session.user.id, state: "ARMED" } as const;
+  const [allArmed, managedArmed] = await Promise.all([
+    prisma.alertRule.count({ where: armed }),
+    prisma.alertRule.count({
+      where: {
+        ...armed,
+        OR: [
+          { params: { path: ["managedBy"], equals: "plans" } },
+          { params: { path: ["managedBy"], equals: "ideas" } },
+        ],
+      },
+    }),
+  ]);
+  const alertCount = allArmed - managedArmed;
 
   return (
     <div className="flex min-h-screen">

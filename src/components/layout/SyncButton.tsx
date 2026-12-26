@@ -3,7 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function SyncButton({ disabled }: { disabled: boolean }) {
+export function SyncButton({
+  disabled,
+  lastSync,
+}: {
+  disabled: boolean;
+  /** Heure de la dernière synchronisation réussie, null s'il n'y en a pas */
+  lastSync: string | null;
+}) {
   const router = useRouter();
   const [state, setState] = useState<"idle" | "running" | "done" | "error">(
     "idle"
@@ -50,6 +57,7 @@ export function SyncButton({ disabled }: { disabled: boolean }) {
       type="button"
       onClick={handleSync}
       disabled={state === "running"}
+      title={lastSync ? `Dernière sync ${lastSync}` : "Aucune sync pour l'instant"}
       className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
         state === "error"
           ? "border-loss/50 text-loss"

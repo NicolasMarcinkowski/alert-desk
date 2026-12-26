@@ -18,7 +18,7 @@ export const DEFAULT_COST_BPS = 10;
 export const HORIZONS = ["15m", "1h", "close", "1d", "5d", "20d"] as const;
 export type OutcomeHorizon = (typeof HORIZONS)[number];
 
-export type OutcomeSourceKey = "RADAR" | "SETUPS" | "OPPORTUNITY";
+export type OutcomeSourceKey = "RADAR" | "SETUPS" | "IDEAS" | "OPPORTUNITY";
 
 /**
  * LIVE = signal observé en production ; BACKFILL = signal rejoué a posteriori
@@ -31,6 +31,9 @@ export type OutcomeOriginKey = "LIVE" | "BACKFILL";
  * Règle d'entrée — la seule chose propre à chaque moteur.
  *  - signal_close : clôture de la dernière bougie 5 min terminée AVANT `detectedAt` ;
  *  - next_open    : ouverture de la première bougie 5 min dont t ≥ `detectedAt` ;
+ *  - next_session_open : ouverture de la séance NY qui SUIT celle de
+ *                   `detectedAt` (signaux journaliers annoncés « à l'ouverture
+ *                   suivante » : `next_open` les ferait entrer le jour même) ;
  *  - level_cross  : première bougie après `detectedAt` qui franchit `level`
  *                   (entrée au niveau, ou à l'ouverture si gap traversant),
  *                   sous `windowDays` séances NY — sinon NOT_TRIGGERED.
@@ -38,11 +41,12 @@ export type OutcomeOriginKey = "LIVE" | "BACKFILL";
 export type EntryRule =
   | { kind: "signal_close" }
   | { kind: "next_open" }
+  | { kind: "next_session_open" }
   | { kind: "level_cross"; level: number; windowDays: number };
 
 export interface SignalInput {
   source: OutcomeSourceKey;
-  /** id du signal dans sa table d'origine (radar_signals.id ou setups.id) */
+  /** id du signal dans sa table d'origine (radar_signals.id, setups.id ou ideas.id) */
   signalId: string;
   symbol: string;
   /** Clé stable (ex. "pullback_ema20", "compression_breakout") — jamais renommée */

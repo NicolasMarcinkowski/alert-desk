@@ -7,13 +7,18 @@
  * au pire une notification, jamais de doublon (l'AlertEvent aux
  * `deliveries` vides le rend visible).
  *
- * Machine à états : ARMED → TRIGGERED (fire + event) → selon rearmMode :
- *  - MANUAL             : reste TRIGGERED jusqu'au réarmement utilisateur
+ * Machine à états : le tir écrit l'état FINAL dans la même écriture atomique,
+ * selon rearmMode (aucun état intermédiaire où un crash laisserait une règle
+ * AUTO hors d'évaluation) :
+ *  - MANUAL             : TRIGGERED jusqu'au réarmement utilisateur
  *  - AUTO_AFTER_COOLDOWN: COOLDOWN → ARMED quand rearmAt est passé
  *  - AUTO_ON_RECROSS    : COOLDOWN → ARMED quand rearmAt est passé ET que la
  *    condition a été observée fausse au moins une fois (pas de spam quand le
  *    prix stagne au-dessus du seuil). L'observation est en mémoire : après un
  *    restart, il faut au pire une observation fausse de plus — sûr.
+ *
+ * Une règle à `expiresAt` dépassé n'est plus évaluée et passe DISABLED au
+ * rechargement suivant.
  */
 
 import { prisma } from "@/lib/db/client";
@@ -30,6 +35,9 @@ import { getBars } from "@/lib/marketdata/bar-cache";
 import { closesWithLive, completedBars } from "@/lib/marketdata/bar-series";
 import { rsi, sma, highest, lowest } from "@/lib/indicators";
 import { getCachedAnalysis } from "@/lib/marketdata/options-chain";
+import { estimatePremium, type Contract } from "@/lib/plans/estimate";
+import { realPremium } from "@/lib/plans/real-quotes";
+import { buildOccSymbol } from "@/lib/occ";
 import { personalSnapshot, recordPersonal } from "@/lib/opportunities/worker";
 import { sseHub } from "./sse-hub";
 
@@ -64,6 +72,36 @@ interface IndicatorParams {
   period?: number;
   fast?: number;
   slow?: number;
+  /** Consigne ajoutée au message (règles posées par un plan suivi) */
+  note?: string;
+  /**
+   * Sortie sur prime d'un plan suivi : la valeur comparée au seuil n'est plus
+   * le cours du symbole mais la prime de ce contrat — celle que cote la
+   * passerelle IBKR si l'utilisateur en est le titulaire, sinon la prime
+   * ESTIMÉE à ce cours.
+   */
+  option?: Contract & { iv: number };
+}
+
+/** `params.option` valide, sinon undefined (une règle mal formée reste dormante sur le cours). */
+function optionOf(params: IndicatorParams): (Contract & { iv: number }) | undefined {
+  const o = params.option;
+  return o &&
+    typeof o.strike === "number" &&
+    typeof o.iv === "number" &&
+    typeof o.expiry === "string" &&
+    (o.putCall === "CALL" || o.putCall === "PUT")
+    ? o
+    : undefined;
+}
+
+/** Prime réelle du contrat d'une sortie sur prime, `null` s'il faut l'estimer. */
+function realPremiumOf(rule: RuleRuntime, option: Contract): number | null {
+  return realPremium(
+    rule.userId,
+    buildOccSymbol(rule.symbolKey, option.expiry, option.strike, option.putCall),
+    Date.now()
+  );
 }
 
 function clampInt(
@@ -86,6 +124,8 @@ export interface EvaluatorPosition {
   avgCost: number;
   multiplier: number;
   fxRateToBase: number;
+  /** Devise de base du compte : celle du P&L latent et de son seuil */
+  baseCurrency: string;
   displayLabel: string;
 }
 
@@ -98,6 +138,7 @@ interface RuleRuntime {
   rearmMode: RearmMode;
   cooldownSeconds: number;
   rearmAtMs: number | null;
+  expiresAtMs: number | null;
   notifyTelegram: boolean;
   notifyDiscord: boolean;
   symbolKey: string;
@@ -129,6 +170,16 @@ function state(): EvaluatorState {
 export async function loadAlertRules(
   positions: EvaluatorPosition[]
 ): Promise<void> {
+  await prisma.alertRule.updateMany({
+    where: { expiresAt: { lte: new Date() }, state: { not: "DISABLED" } },
+    data: { state: "DISABLED" },
+  });
+  // Une règle AUTO ne reste jamais TRIGGERED : c'est le reliquat d'un tir
+  // interrompu avant son COOLDOWN, qui ne serait plus jamais réévalué.
+  await prisma.alertRule.updateMany({
+    where: { state: "TRIGGERED", rearmMode: { not: "MANUAL" } },
+    data: { state: "COOLDOWN" },
+  });
   const rules = await prisma.alertRule.findMany({
     where: { state: { not: "DISABLED" } },
     include: { instrument: { select: { id: true } } },
@@ -174,6 +225,7 @@ export async function loadAlertRules(
       rearmMode: rule.rearmMode,
       cooldownSeconds: rule.cooldownSeconds,
       rearmAtMs: rule.rearmAt?.getTime() ?? null,
+      expiresAtMs: rule.expiresAt?.getTime() ?? null,
       notifyTelegram: rule.notifyTelegram,
       notifyDiscord: rule.notifyDiscord,
       symbolKey,
@@ -230,9 +282,20 @@ function computeCondition(
 ): { value: number; condition: boolean } | null {
   switch (rule.type) {
     case "PRICE_ABOVE":
-      return { value: quote.last, condition: quote.last >= rule.threshold };
-    case "PRICE_BELOW":
-      return { value: quote.last, condition: quote.last <= rule.threshold };
+    case "PRICE_BELOW": {
+      const option = optionOf(rule.params);
+      const value = option
+        ? (realPremiumOf(rule, option) ??
+          estimatePremium(option, option.iv, quote.last, Date.now()))
+        : quote.last;
+      // Ni cotation ni estimation (moins de sept jours d'échéance) : règle dormante
+      if (value === null) return null;
+      return {
+        value,
+        condition:
+          rule.type === "PRICE_ABOVE" ? value >= rule.threshold : value <= rule.threshold,
+      };
+    }
     case "PCT_CHANGE_DAY": {
       if (quote.dayChangePct == null) return null;
       // Amplitude : déclenche à la hausse comme à la baisse
@@ -343,7 +406,19 @@ function computeCondition(
 }
 
 function buildMessage(rule: RuleRuntime, value: number): string {
+  const note = typeof rule.params.note === "string" ? rule.params.note : "";
+  return note ? `${conditionMessage(rule, value)} · ${note}` : conditionMessage(rule, value);
+}
+
+function conditionMessage(rule: RuleRuntime, value: number): string {
   const th = rule.threshold;
+  const option = optionOf(rule.params);
+  if (option) {
+    const kind = realPremiumOf(rule, option) !== null ? "cotée" : "estimée";
+    return `ALERT DESK — ${rule.displayLabel} : prime ${kind} ${value.toFixed(2)} ${
+      rule.type === "PRICE_ABOVE" ? "≥" : "≤"
+    } ${th.toFixed(2)}`;
+  }
   switch (rule.type) {
     case "PRICE_ABOVE":
       return `ALERT DESK — ${rule.displayLabel} a franchi ↑ ${th} (cours ${value.toFixed(2)})`;
@@ -352,9 +427,10 @@ function buildMessage(rule: RuleRuntime, value: number): string {
     case "PCT_CHANGE_DAY":
       return `ALERT DESK — ${rule.displayLabel} bouge de ${value.toFixed(1)} % aujourd'hui (seuil ±${Math.abs(th)} %)`;
     case "POSITION_PNL_ABOVE":
-      return `ALERT DESK — P&L latent ${rule.displayLabel} : ${formatSignedMoney(value)} (seuil ${formatSignedMoney(th)})`;
-    case "POSITION_PNL_BELOW":
-      return `ALERT DESK — P&L latent ${rule.displayLabel} : ${formatSignedMoney(value)} (seuil ${formatSignedMoney(th)})`;
+    case "POSITION_PNL_BELOW": {
+      const ccy = rule.position?.baseCurrency;
+      return `ALERT DESK — P&L latent ${rule.displayLabel} : ${formatSignedMoney(value, ccy)} (seuil ${formatSignedMoney(th, ccy)})`;
+    }
     case "RSI_BELOW":
       return `ALERT DESK — ${rule.displayLabel} : RSI ${value.toFixed(0)} sous ${th} (survendu)`;
     case "RSI_ABOVE":
@@ -379,15 +455,19 @@ function buildMessage(rule: RuleRuntime, value: number): string {
 }
 
 async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<void> {
-  const candidate = !rule.params.managedBy &&
+  const candidate = !rule.params.managedBy && !rule.params.option &&
     (rule.type === "PRICE_ABOVE" || rule.type === "PRICE_BELOW")
     ? personalSnapshot(quote, rule.type === "PRICE_ABOVE" ? 1 : -1, rule.threshold)
     : null;
   const rearmAt = new Date(Date.now() + rule.cooldownSeconds * 1000);
+  // État FINAL dans l'écriture atomique du tir (invariant 4) : une règle AUTO
+  // passe directement en COOLDOWN, un crash juste après ne peut plus la
+  // laisser en TRIGGERED, jamais réévaluée.
+  const finalState = rule.rearmMode === "MANUAL" ? "TRIGGERED" : "COOLDOWN";
   const res = await prisma.alertRule.updateMany({
     where: { id: rule.id, state: "ARMED" },
     data: {
-      state: "TRIGGERED",
+      state: finalState,
       lastTriggeredAt: new Date(),
       lastValue: value.toFixed(6),
       rearmAt,
@@ -395,8 +475,9 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
   });
   if (res.count === 0) return; // un autre tick a déjà tiré
 
-  rule.state = "TRIGGERED";
+  rule.state = finalState;
   rule.rearmAtMs = rearmAt.getTime();
+  if (finalState === "COOLDOWN") state().recrossSeen.delete(rule.id);
 
   const message = buildMessage(rule, value);
   const event = await prisma.alertEvent.create({
@@ -414,25 +495,14 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
     triggeredAt: event.triggeredAt.toISOString(),
   });
 
-  // État FINAL écrit AVANT le dispatch : l'envoi peut être long (retries,
-  // canal muet) et un crash/redéploiement pendant cette fenêtre laisserait
-  // sinon une règle AUTO bloquée en TRIGGERED pour toujours (jamais réévaluée).
-  // Invariant 4 respecté : la notification part APRÈS l'écriture d'état.
-  if (rule.rearmMode !== "MANUAL") {
-    await prisma.alertRule.update({
-      where: { id: rule.id },
-      data: { state: "COOLDOWN" },
-    });
-    rule.state = "COOLDOWN";
-    state().recrossSeen.delete(rule.id);
-  }
-
   if (candidate) {
     void recordPersonal(rule.userId, event.id, candidate).catch(() =>
       console.warn("[opportunités] analyse privée indisponible")
     );
   }
 
+  // La notification part APRÈS l'écriture d'état : l'envoi peut être long
+  // (retries, canal muet), un crash pendant cette fenêtre perd au pire l'envoi.
   const deliveries = await dispatchToUser(
     rule.userId,
     { telegram: rule.notifyTelegram, discord: rule.notifyDiscord },
@@ -445,6 +515,7 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
 }
 
 async function evaluateRule(rule: RuleRuntime, quote: Quote): Promise<void> {
+  if (rule.expiresAtMs !== null && Date.now() >= rule.expiresAtMs) return;
   const result = computeCondition(rule, quote);
   if (!result) return;
   const { value, condition } = result;

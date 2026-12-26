@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { FollowButton, type FollowPrefill } from "@/components/plans/FollowButton";
+import { currencySymbol } from "@/lib/utils/format";
 
 export type AlertRuleType =
   | "PRICE_ABOVE"
@@ -52,6 +54,8 @@ export interface AlertEventView {
   triggeredAt: string;
   message: string;
   deliveries: Record<string, { ok: boolean; error?: string }> | null;
+  /** Pré-remplissage de « J'ai suivi », si le déclenchement peut être suivi par un plan */
+  follow: FollowPrefill | null;
 }
 
 export interface PositionOption {
@@ -117,11 +121,14 @@ export function AlertsPanel({
   events,
   positions,
   hasChannel,
+  baseCurrency,
 }: {
   rules: AlertRuleView[];
   events: AlertEventView[];
   positions: PositionOption[];
   hasChannel: boolean;
+  /** Devise des seuils de P&L (celle du compte) */
+  baseCurrency: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -202,7 +209,7 @@ export function AlertsPanel({
     type === "PCT_CHANGE_DAY" || isPctType
       ? "%"
       : type.startsWith("POSITION")
-        ? "€"
+        ? currencySymbol(baseCurrency)
         : isRsi || type === "PUT_CALL_ABOVE"
           ? "" // niveau RSI (0-100) ou ratio put/call
           : isBreakout
@@ -490,7 +497,7 @@ export function AlertsPanel({
                                 rule.type === "GAMMA_FLIP_NEAR"
                                   ? " %"
                                   : rule.type.startsWith("POSITION")
-                                    ? " €"
+                                    ? ` ${currencySymbol(baseCurrency)}`
                                     : rule.type === "BREAKOUT_HIGH" ||
                                         rule.type === "BREAKOUT_LOW"
                                       ? " j"
@@ -602,6 +609,7 @@ export function AlertsPanel({
                       </span>
                     ))}
                   {formatTime(event.triggeredAt)}
+                  {event.follow && <FollowButton prefill={event.follow} />}
                 </span>
               </li>
             ))}

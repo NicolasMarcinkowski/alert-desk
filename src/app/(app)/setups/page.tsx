@@ -7,8 +7,19 @@ import { RULE_BY_KEY } from "@/lib/rules/all";
 import { formatEvidence } from "@/lib/rules/format";
 import type { Evidence } from "@/lib/rules/types";
 import type { Setup } from "@/generated/prisma";
+import { afterSessions } from "@/lib/plans/plan";
+import { FollowButton } from "@/components/plans/FollowButton";
+import { Tabs } from "@/components/ui/Tabs";
+import { RulesTab } from "./RulesTab";
+import { IdeasTab } from "./IdeasTab";
 
 export const dynamic = "force-dynamic";
+
+const TABS = [
+  { key: "signaux", label: "Signaux", href: "/setups" },
+  { key: "regles", label: "Règles", href: "/setups?tab=regles" },
+  { key: "idees", label: "Idées IA", href: "/setups?tab=idees" },
+] as const;
 
 /** Fenêtre d'historique affichée (jours). */
 const HISTORY_DAYS = 180;
@@ -46,6 +57,23 @@ function Action({ direction }: { direction: string }) {
     <span className="font-semibold text-accent">Achat</span>
   ) : (
     <span className="font-semibold text-warn">Vente ou achat de put</span>
+  );
+}
+
+/** « J'ai suivi » pré-rempli avec le plan du signal (niveaux sur le cours de l'action). */
+function Follow({ s }: { s: Setup }) {
+  return (
+    <FollowButton
+      prefill={{
+        origin: "SETUP",
+        originId: s.id,
+        symbol: s.symbol,
+        putCall: s.direction,
+        targetSpot: Number(s.target1),
+        stopSpot: Number(s.stop),
+        exitByMax: afterSessions(s.signalDay, s.timeStopDays),
+      }}
+    />
   );
 }
 
@@ -131,17 +159,41 @@ function RecommendationCard({ s, capital }: { s: Setup; capital: number | null }
       <p className="mt-2 text-xs text-ink-soft">{s.optionAdvice}</p>
       {evidence && (
         <Link
-          href={`/classement#${evidence.ruleKey}`}
+          href={`/setups?tab=regles#${evidence.ruleKey}`}
           className="mt-2 block text-xs text-accent hover:underline"
         >
           {formatEvidence(evidence)} →
         </Link>
       )}
+      {(s.state === "SIGNALED" || s.state === "ACTIVE") && (
+        <div className="mt-3 flex justify-end">
+          <Follow s={s} />
+        </div>
+      )}
     </article>
   );
 }
 
-export default async function RecommendationsPage() {
+export default async function SignalsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const { tab: tabParam } = await searchParams;
+  const tab = tabParam === "regles" || tabParam === "idees" ? tabParam : "signaux";
+  return (
+    <div>
+      <PageTitle
+        title="Signaux"
+        subtitle="Calculés à la clôture de la séance US · seule une règle validée sur dix ans d'historique recommande"
+      />
+      <Tabs tabs={TABS} active={tab} />
+      {tab === "regles" ? <RulesTab /> : tab === "idees" ? <IdeasTab /> : <SignalsTab />}
+    </div>
+  );
+}
+
+async function SignalsTab() {
   const session = await auth();
   const since = new Date();
   since.setUTCDate(since.getUTCDate() - HISTORY_DAYS);
@@ -173,18 +225,13 @@ export default async function RecommendationsPage() {
 
   return (
     <div>
-      <PageTitle
-        title="Recommandations"
-        subtitle="Signaux des règles validées par dix ans d'historique · calculés à la clôture de la séance US"
-      />
-
       <h2 className="mb-3 text-sm font-semibold">À saisir ({toTake.length})</h2>
       {toTake.length === 0 ? (
         <p className="mb-6 rounded-xl border border-edge bg-surface p-4 text-sm text-ink-soft">
           {validatedCount === 0
             ? "Aucune règle n'a fait ses preuves sur dix ans d'historique : rien n'est recommandé. Les signaux restent suivis ci-dessous."
             : "Aucune recommandation à saisir aujourd'hui."}{" "}
-          <Link href="/classement" className="text-accent">
+          <Link href="/setups?tab=regles" className="text-accent">
             Voir les règles et leurs résultats →
           </Link>
         </p>
@@ -277,6 +324,7 @@ export default async function RecommendationsPage() {
                   <th className="px-3 py-2 font-medium">Règle</th>
                   <th className="px-3 py-2 font-medium">État</th>
                   <th className="px-3 py-2 font-medium">Résultat</th>
+                  <th className="px-3 py-2 font-medium" />
                 </tr>
               </thead>
               <tbody>
@@ -288,7 +336,7 @@ export default async function RecommendationsPage() {
                       {s.direction === "CALL" ? "Hausse" : "Baisse"}
                     </td>
                     <td className="px-3 py-2">
-                      <Link href={`/classement#${s.strategy}`} className="hover:text-accent">
+                      <Link href={`/setups?tab=regles#${s.strategy}`} className="hover:text-accent">
                         {label(s.strategy)}
                       </Link>
                     </td>
@@ -302,6 +350,7 @@ export default async function RecommendationsPage() {
                         <span className="text-xs text-ink-mute">—</span>
                       )}
                     </td>
+                    <td className="px-3 py-2 text-right">{isOpen(s) && <Follow s={s} />}</td>
                   </tr>
                 ))}
               </tbody>

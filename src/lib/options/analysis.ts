@@ -16,6 +16,7 @@
 import { gamma } from "./black-scholes";
 
 export interface OptionLeg {
+  standardContract?: string;
   strike: number;
   openInterest: number;
   volume: number;
@@ -26,6 +27,8 @@ export interface OptionLeg {
 }
 
 export interface OptionsChain {
+  marketTimeMs?: number;
+  expirations?: number[];
   symbol: string;
   spot: number;
   /** Années jusqu'à l'expiration analysée */

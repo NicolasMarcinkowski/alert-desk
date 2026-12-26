@@ -280,7 +280,7 @@ export function ConnectorsPanel({
         <div className="text-[10px] font-bold uppercase tracking-[.09em] text-ink-mute">
           Ajouter un connecteur
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <button
             onClick={() => setWizard("manual")}
             className="flex cursor-pointer flex-col gap-3 rounded-xl border border-edge bg-surface p-4 text-left transition-colors hover:border-accent/50"
@@ -313,24 +313,6 @@ export function ConnectorsPanel({
               </span>
             </div>
           </button>
-
-          <div className="flex cursor-not-allowed flex-col gap-3 rounded-xl border border-edge-soft bg-surface/50 p-4 opacity-50">
-            <div className="flex w-full items-center justify-between">
-              <PlatformLogo platform="TRADE_REPUBLIC" muted />
-              <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-ink-mute">
-                BIENTÔT
-              </span>
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-sm font-semibold text-ink-soft">
-                Trade Republic
-              </span>
-              <span className="text-xs leading-relaxed text-ink-mute">
-                Import CSV de l&apos;historique d&apos;ordres. Bientôt
-                disponible.
-              </span>
-            </div>
-          </div>
         </div>
       </div>
 
