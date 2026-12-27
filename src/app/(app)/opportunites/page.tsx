@@ -16,6 +16,7 @@ import { NEWS_STATUS_LABELS, storedNews, storedNewsStatus } from "@/lib/opportun
 import { Comparison } from "./Comparison";
 import { Delays } from "./Delays";
 import { Pilot } from "./Pilot";
+import { Protocol } from "./Protocol";
 import { Preferences } from "./Preferences";
 import { Refresh } from "./Refresh";
 
@@ -232,6 +233,7 @@ export default async function Opportunities() {
       <Comparison since={new Date(now.getTime() - 90 * 86_400_000)} />
       <Delays userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
       <Pilot userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
+      <Protocol exploratorySince={new Date(now.getTime() - 90 * 86_400_000)} />
     </div>
   );
 }

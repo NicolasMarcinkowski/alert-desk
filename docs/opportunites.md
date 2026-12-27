@@ -35,6 +35,9 @@
 
 ## Mesure et contrôles
 
+L'apport de l'avis IA et celui des actualités se jugent selon un protocole écrit et gelé avant toute donnée : [protocole-ia-opportunites.md](protocole-ia-opportunites.md). La page en affiche l'état (section « Protocole IA ») ; tant que l'échantillon prospectif n'est pas ouvert ou reste trop petit, elle dit « on ne sait pas encore ».
+
+
 Une cassure publique crée dans la même transaction deux issues LIVE de source OPPORTUNITY sous la clé cassure_ouverture_30m. Les alertes privées restent hors du Laboratoire partagé. Le moteur commun mesure les rendements directionnels du sous-jacent à 15 minutes et 1 heure depuis la première ouverture 5 minutes disponible après détection, avec 10 points de base de coûts. La simulation ne mesure ni une entrée au tick, ni l'exécution après réception Telegram, ni le rendement d'une option.
 
 La comparaison à 90 jours réutilise les rendements résolus à 1 h de la version courante. Elle conserve les avis négatifs, les délais et les échecs. Seuls les avis valides reçus strictement avant l'entrée participent à la comparaison IA. Les groupes sont imbriqués. Un avantage du filtre ne serait pas établi si sa moyenne nette était négative ou sans amélioration face à la référence comparable. Avant toute conclusion, contrôler la couverture, les jours distincts, l'incertitude par séance et la sensibilité aux coûts sur une période prospective intacte. Toute modification du détecteur, du filtre ou de la consigne incrémente VERSION.
@@ -55,6 +58,7 @@ Tests sans appel externe depuis la racine :
 node --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/checks/check-opportunities.ts
 node --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/checks/check-opportunity-delivery.ts
 node --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/checks/check-opportunity-advice.ts
+node --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/checks/check-opportunity-protocol.ts
 node --conditions=react-server --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/check-opportunities-db.mjs
 node --conditions=react-server --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/check-opportunities-notify-db.mjs
 node --conditions=react-server --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/check-opportunities-news-db.mjs
