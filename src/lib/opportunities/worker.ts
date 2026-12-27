@@ -6,8 +6,9 @@ import type { Quote, SymbolRef } from "@/lib/marketdata/types";
 import { registerSignal } from "@/lib/outcomes/repository";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { symbols } from "@/lib/radar/patterns";
-import { analysisBody, knownNews, MAX_CALLS, MODEL, requestReview } from "./analysis";
+import { analysisBody, MAX_CALLS, MODEL, prepareReview, requestReview } from "./analysis";
 import { breakoutMessage } from "./delivery";
+import { newsSnapshot } from "./news";
 import {
   CHECK_DELAY, CHECK_GRACE, checkLevel, Detector, type Detection, usable, VERSION,
 } from "./detector";
@@ -101,40 +102,61 @@ async function record(id: string, d: Detection, owner: string | null) {
   if (!inserted) return;
   refresh(owner);
   scheduleCheck(id, d, owner);
-  if (key) await analyze(id, d, owner, key);
+  await analyze(id, d, owner, key);
 }
 
-async function analyze(id: string, d: Detection, owner: string | null, key: string) {
-  let analysisState = "ERROR";
-  let analysis;
-  try {
-    const scan = await prisma.radarScan.findUnique({ where: { symbol: d.symbol } });
-    const news = knownNews(scan, d.detectedAt);
-    const body = analysisBody(d, news);
-    if (body && Date.now() - d.detectedAt < 10_000) {
-      // Quota atomique UTC commun à tous les titres et utilisateurs. Un
-      // échec consomme sa réservation. Ni outil payant ni nouvelle tentative.
-      const month = new Date().toISOString().slice(0, 7);
-      const reserved = await prisma.$executeRaw`
-        INSERT INTO app.opportunity_budget (month, calls) VALUES (${month}, 1)
-        ON CONFLICT (month) DO UPDATE SET calls = opportunity_budget.calls + 1
-        WHERE opportunity_budget.calls < ${MAX_CALLS}`;
-      if (!reserved) analysisState = "LIMIT";
-      else {
-        const review = await requestReview(body, key);
-        if (review) {
-          analysis = { ...review, model: MODEL, news, observedAt: scan?.updated.toISOString() ?? null };
-          analysisState = "DONE";
-        }
+// Une réservation par appel, témoin compris. Aucun dépassement si deux
+// symboles déclenchent au même instant ou si le fournisseur échoue.
+async function reserve() {
+  const month = new Date().toISOString().slice(0, 7);
+  const count = await prisma.$executeRaw`
+    INSERT INTO app.opportunity_budget (month, calls) VALUES (${month}, 1)
+    ON CONFLICT (month) DO UPDATE SET calls = opportunity_budget.calls + 1
+    WHERE opportunity_budget.calls < ${MAX_CALLS}`;
+  return count > 0;
+}
+
+async function analyze(id: string, d: Detection, owner: string | null, key?: string) {
+  const scan = await prisma.radarScan.findUnique({ where: { symbol: d.symbol } }).catch(() => null);
+  const snapshot = newsSnapshot(scan, d.detectedAt);
+  let analysisState = key ? "ERROR" : "OFF";
+  let review = null;
+  let control = null;
+  let newsUsed = 0;
+  if (key && Date.now() - d.detectedAt < 10_000) {
+    const { body, count } = prepareReview(d, snapshot.news);
+    if (body && await reserve()) {
+      // Même consigne et mêmes chiffres dans deux requêtes indépendantes.
+      // L'avis principal n'attend jamais la réponse du témoin.
+      const primary = requestReview(body, key).catch(() => null);
+      if (count && owner === null && d.filterPassed &&
+          process.env.OPPORTUNITIES_NEWS_COMPARISON === "1") {
+        const blind = analysisBody(d, []);
+        if (blind) control = reserve().then((ok) => ok ? requestReview(blind, key) : null).catch(() => null);
       }
-    }
-  } catch {
-    console.warn("[opportunités] analyse indisponible");
+      review = await primary;
+      if (review) {
+        newsUsed = count;
+        analysisState = "DONE";
+      }
+    } else if (body) analysisState = "LIMIT";
   }
+  const analysis = { ...snapshot, ...review, model: key ? MODEL : null, newsUsed };
   await prisma.opportunity.update({
-    where: { id }, data: { analysisState, analysis, analyzedAt: new Date() },
+    where: { id }, data: { analysisState, analysis, analyzedAt: review ? new Date() : null },
   });
   refresh(owner);
+
+  if (review && control) {
+    const withoutNews = await control;
+    if (withoutNews) {
+      await prisma.opportunity.update({
+        where: { id },
+        data: { analysis: { ...analysis, withoutNews, controlAt: new Date().toISOString() } },
+      });
+      refresh(owner);
+    }
+  }
 }
 
 function scheduleCheck(id: string, d: Detection, owner: string | null) {

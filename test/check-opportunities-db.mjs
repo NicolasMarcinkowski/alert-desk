@@ -24,7 +24,7 @@ try {
   }
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1",
-    OPPORTUNITIES_OPENAI_KEY: "test", ALLOWED_EMAILS: "owner@example.invalid,other@example.invalid",
+    OPPORTUNITIES_NEWS_COMPARISON: "1", OPPORTUNITIES_OPENAI_KEY: "test", ALLOWED_EMAILS: "owner@example.invalid,other@example.invalid",
     TELEGRAM_BOT_TOKEN: "test", APP_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
   });
   const calls = [];
@@ -32,7 +32,8 @@ try {
     calls.push({ target, body: JSON.parse(options.body) });
     if (target === "https://api.telegram.org/bottest/sendMessage") return Response.json({ ok: true });
     assert.equal(target, "https://api.openai.com/v1/responses");
-    const text = JSON.stringify({ verdict: "DISCARD", reason: "Test", risk: "Risque" });
+    const withNews = JSON.parse(JSON.parse(options.body).input).news.length > 0;
+    const text = JSON.stringify({ verdict: withNews ? "WATCH" : "DISCARD", reason: "Test", risk: "Risque" });
     return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] });
   };
   // L'adaptateur possède son pool et le ferme avec $disconnect.
@@ -61,6 +62,10 @@ try {
   }
   await loadAlertRules([]);
   const t = Date.parse("2026-07-08T14:00:01Z");
+  await db.radarScan.create({ data: {
+    symbol: "NVDA", updated: new Date(t - 1000),
+    payload: { newsOk: true, news: [{ headline: "Annonce", time: t - 5000, summary: "Fait déjà public", source: "Test" }] },
+  } });
   const checks = [];
   const timer = globalThis.setTimeout;
   globalThis.setTimeout = (fn, delay, ...args) => {
@@ -85,6 +90,7 @@ try {
     trade(time, "SPY", 500);
     trade(time, "NVDA", i < 25 ? 100 : 102);
     trade(time, "AMD", i < 25 ? 100 : 102);
+    trade(time, "TSLA", i < 25 ? 100 : 102);
   }
   const q = trade(t, "NVDA", 103);
   evaluateQuote(q);
@@ -94,22 +100,42 @@ try {
   assert.equal(await db.signalOutcome.count(), 2);
   assert.equal(await db.opportunity.count({ where: { userId: "owner" } }), 1);
   assert.equal(await db.opportunity.count({ where: { userId: "other" } }), 0);
-  assert.equal(calls.length, 2);
+  await until(() => events.length === 8);
+  assert.equal(calls.length, 3);
+  assert.equal(calls.filter(({body}) => body.input.includes("Fait déjà public")).length, 2);
+  assert.equal(calls.filter(({body}) => JSON.parse(body.input).news.length === 0).length, 1);
+  const saved = await db.opportunity.findFirst({ where: { userId: null } });
+  assert.equal(saved.analysis.verdict, "WATCH");
+  assert.equal(saved.analysis.withoutNews.verdict, "DISCARD");
+  assert.equal(saved.analysis.newsUsed, 1);
+  assert.equal((await db.opportunityBudget.findFirst()).calls, 3);
   assert.ok(calls.every(({ body }) => !/102\.426|owner|other/.test(body.input)));
-  assert.equal(events.filter((id) => id === "other").length, 2);
-  assert.equal(events.filter((id) => id === "owner").length, 4);
+  assert.equal(events.filter((id) => id === "other").length, 3);
+  assert.equal(events.filter((id) => id === "owner").length, 5);
   assert.equal(checks.length, 2);
   trade(t + 60000, "NVDA", 104);
   checks.forEach((fn) => fn());
-  await until(() => calls.length >= 3);
-  assert.equal(calls[2].body.chat_id, "owner");
+  await until(() => calls.length >= 4);
+  assert.equal(calls[3].body.chat_id, "owner");
   assert.equal(await db.opportunity.count({ where: { held: true } }), 2);
   await db.opportunityBudget.updateMany({ data: { calls: 5000 } });
   // Un deuxième titre avec une horloge d'ouverture distincte du contrôle.
   trade(t + 60001, "AMD", 102);
   trade(t + 60002, "AMD", 103);
   await until(async () => await db.opportunity.count({ where: { analysisState: "LIMIT" } }) === 1);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
+  delete process.env.OPPORTUNITIES_OPENAI_KEY;
+  await db.radarScan.create({ data: {
+    symbol: "TSLA", updated: new Date(t),
+    payload: { newsOk: true, news: [{ headline: "Titre sans IA", time: t - 500 }] },
+  } });
+  trade(t + 60003, "TSLA", 102);
+  trade(t + 60004, "TSLA", 103);
+  await until(async () => {
+    const row = await db.opportunity.findFirst({ where: { symbol: "TSLA", analysisState: "OFF" } });
+    return row?.analysis?.news?.[0]?.headline === "Titre sans IA";
+  });
+  assert.equal(calls.length, 4);
   const bars = Array.from({ length: 12 }, (_, i) => ({
     t: t - 1000 + (i + 1) * 300000, o: 100, h: 102, l: 99, c: 101, v: 500,
   }));

@@ -1,3 +1,4 @@
+import { SectionTitle } from "@/components/ui/SectionTitle";
 import { DELAY_STEPS, STATUS_LABELS, type DelayStats, type DeliveryStatus } from "@/lib/opportunities/delivery";
 import { myDeliveryDelays } from "@/lib/opportunities/notify";
 
@@ -17,7 +18,7 @@ export async function Delays({ userId, since }: { userId: string; since: Date })
   if (!channels.length) return null;
   return (
     <section>
-      <h2 className="mb-3 text-lg font-semibold">Délais de mes notifications · 90 jours</h2>
+      <SectionTitle n="03" title="Délais de mes notifications · 90 jours" />
       <div className="grid gap-3 lg:grid-cols-2">
         {channels.map((c) => {
           const accepted = c.counts.ACCEPTED ?? 0;

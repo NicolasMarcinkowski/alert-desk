@@ -157,7 +157,7 @@ export async function scan(symbol: string) {
         ...best,
         news: (news ?? []).filter(
           (a) => a.time <= best.end && best.end - a.time <= 6 * 3600000,
-        ),
+        ).map(({ headline, time, source, url }) => ({ headline, time, source, url })),
       },
       (spy) => radarContext(best, frames, lookup, spy),
     );

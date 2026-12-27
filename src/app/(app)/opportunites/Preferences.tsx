@@ -49,7 +49,7 @@ export function Preferences({
         <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="personal" defaultChecked={values.personal} />
         <span>
           Analyser mes alertes de prix manuelles sur ces titres en séance. Les analyses restent privées.
-          Si l’IA est active, seules les données de marché et le sens sont transmis à OpenAI.
+          Si l’IA est active, les données de marché, le sens et les actualités disponibles sont transmis à OpenAI.
         </span>
       </label>
       <label className="flex items-start gap-2">

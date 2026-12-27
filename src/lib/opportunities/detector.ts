@@ -1,8 +1,8 @@
-import { nyDay, nyMinute } from "../marketdata/ny-time";
+import { nyDay, nyMinute, nyWeekday } from "../marketdata/ny-time";
 import type { Quote } from "../marketdata/types";
 
 // La version couvre le déclencheur, le filtre et la consigne d'analyse.
-export const VERSION = 1;
+export const VERSION = 2;
 export const MAX_AGE = 5_000;
 export const CHECK_DELAY = 60_000;
 export const CHECK_GRACE = 10_000;
@@ -18,7 +18,7 @@ export function usable(q: Quote, now: number) {
   return q.source === "finnhub" && q.websocket === true && !q.delayed &&
     Number.isFinite(q.last) && q.last > 0 && q.last < 1e12 &&
     Number.isSafeInteger(q.ts) && q.ts <= now && now - q.ts <= MAX_AGE &&
-    ![0, 6].includes(new Date(q.ts).getUTCDay()) && nyMinute(q.ts) >= 570 && nyMinute(now) < close(nyDay(now));
+    nyWeekday(q.ts) && nyMinute(q.ts) >= 570 && nyMinute(now) < close(nyDay(now));
 }
 
 export interface Detection {

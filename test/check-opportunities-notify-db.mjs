@@ -63,6 +63,7 @@ try {
   const { observeTrade } = await import("../src/lib/opportunities/worker.ts");
   const { breakoutSubscribers, myDeliveryDelays, sendBreakout } = await import("../src/lib/opportunities/notify.ts");
   const { loadAlertRules, evaluateQuote } = await import("../src/lib/engine/alert-evaluator.ts");
+  const { VERSION } = await import("../src/lib/opportunities/detector.ts");
 
   // Cinq comptes : Discord seul, Telegram seul, les deux, aucun (mais abonné au Radar), Discord coché sans canal configuré
   const wants = { disc: [false, true], tele: [true, false], both: [true, true], none: [false, false], nocfg: [false, true] };
@@ -116,7 +117,7 @@ try {
     trade(time, "SPY", 500);
     for (const symbol of LIVE) trade(time, symbol, i < 25 ? 100 : 102);
   }
-  const id = (symbol) => "orb:1:2026-07-08:" + symbol;
+  const id = (symbol) => `orb:${VERSION}:2026-07-08:${symbol}`;
   // Cassure publique : première transaction au-dessus de 102, puis son contrôle à +1 min capturé
   async function breakout(symbol, ts) {
     const n = checks.length;

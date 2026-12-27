@@ -2,6 +2,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { Opportunity, OpportunityDelivery } from "@/generated/prisma";
 import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
+import { SectionTitle } from "@/components/ui/SectionTitle";
+import { Stamp } from "@/components/ui/Stamp";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { symbols } from "@/lib/radar/patterns";
@@ -9,6 +11,7 @@ import { coverage, enabled } from "@/lib/opportunities/worker";
 import { CHECK_DELAY, CHECK_GRACE, type Detection } from "@/lib/opportunities/detector";
 import { MAX_CALLS, MODEL, parseReview } from "@/lib/opportunities/analysis";
 import { STATUS_LABELS, type DeliveryStatus } from "@/lib/opportunities/delivery";
+import { NEWS_STATUS_LABELS, storedNews, storedNewsStatus } from "@/lib/opportunities/news";
 import { Comparison } from "./Comparison";
 import { Delays } from "./Delays";
 import { Preferences } from "./Preferences";
@@ -51,6 +54,10 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
   const age = now - row.detectedAt.getTime();
   const context = row.context as Detection["context"];
   const ai = parseReview(row.analysis);
+  const news = storedNews(row.analysis);
+  const newsStatus = storedNewsStatus(row.analysis);
+  const info = row.analysis as { newsUsed?: number; observedAt?: string; withoutNews?: unknown } | null;
+  const control = parseReview(info?.withoutNews);
   const review = ai ? { WATCH: "À surveiller", WAIT: "Attendre", DISCARD: "Écartée" }[ai.verdict] :
     row.analysisState === "OFF" ? "Désactivée" : row.analysisState === "LIMIT" ? "Quota atteint" :
     row.analysisState === "PENDING" && age < 20_000 ? "En cours…" : "Indisponible";
@@ -59,7 +66,7 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
     <article className="space-y-3 rounded-xl border border-edge bg-surface p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-semibold">{row.symbol}</h3>
-        <span className={row.direction === 1 ? "text-accent" : "text-warn"}>{row.direction === 1 ? "Hausse" : "Baisse"}</span>
+        <Stamp tone={row.direction === 1 ? "accent" : "warn"}>{row.direction === 1 ? "Hausse" : "Baisse"}</Stamp>
         <span className="ml-auto font-mono text-xs text-ink-soft">{clock.format(row.detectedAt)} NY</span>
       </div>
       <p className="text-ink-soft">
@@ -84,6 +91,29 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
       <p className="text-xs text-ink-soft">
         5 min · {pct(context.movePct)} · {context.benchmark} {pct(context.benchmarkPct)} · amplitude habituelle {pct(context.typicalPct)} <FreshnessBadge kind="stale" />
       </p>
+      {news.length > 0 ? (
+        <details className="rounded-lg border border-edge p-3 text-xs">
+          <summary className="cursor-pointer font-medium">
+            {NEWS_STATUS_LABELS.ok} · {news.length}
+            {ai && info?.newsUsed != null && ` · transmis à l’IA : ${info.newsUsed}`}
+          </summary>
+          <p className="mt-2 text-ink-soft">
+            {"Titres vus par le serveur avant la détection"}
+            {info?.observedAt && ` (relevé de ${clock.format(new Date(info.observedAt))} NY)`}
+            {". Leur présence ne dit pas qu’ils expliquent le mouvement ; textes de tiers, non vérifiés."}
+          </p>
+          <ul className="mt-2 divide-y divide-edge">
+            {news.map((item) => (
+              <li key={item.headline} className="space-y-1 py-2 leading-relaxed">
+                <p className="text-ink-soft">{item.source || "Finnhub"} · {clock.format(item.publishedAt)} NY</p>
+                {item.url ? <a href={item.url} className="block break-words text-accent hover:underline"
+                  target="_blank" rel="noopener noreferrer">{item.headline} ↗</a> : <p>{item.headline}</p>}
+                {item.summary && <p className="break-words text-ink-soft">{item.summary}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : <p className="text-xs text-ink-soft">{NEWS_STATUS_LABELS[newsStatus === "ok" ? "unknown" : newsStatus]}</p>}
       {deliveries.length > 0 && (
         <p className="text-xs text-ink-soft">
           {"Notification · "}
@@ -93,6 +123,9 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
       <p className="font-medium">IA à l’essai · {review}
         {ai && row.analyzedAt && <span className="ml-2 text-xs text-ink-soft">+{((row.analyzedAt.getTime() - row.detectedAt.getTime()) / 1000).toFixed(1)} s</span>}
       </p>
+      {control && <p className="text-xs text-ink-soft">
+        Avis sans actualités · {{ WATCH: "À surveiller", WAIT: "Attendre", DISCARD: "Écartée" }[control.verdict]}
+      </p>}
       {ai && <div className="space-y-1 break-words leading-relaxed text-ink-soft">
         <p>{ai.reason}</p><p><span className="text-warn">Risque · </span>{ai.risk}</p>
       </div>}
@@ -129,7 +162,7 @@ export default async function Opportunities() {
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold">Opportunités</h1>
-          <span className="rounded border border-warn px-2 py-1 text-xs text-warn">À l’essai</span>
+          <Stamp tone="warn">À l’essai</Stamp>
         </div>
         <p className="max-w-3xl text-sm leading-relaxed text-ink-soft">
           Première sortie du plus haut ou du plus bas des 30 premières minutes à New York.
@@ -162,7 +195,7 @@ export default async function Opportunities() {
         </details>
       </header>
       <section>
-        <h2 className="mb-3 text-lg font-semibold">Dernières détections</h2>
+        <SectionTitle n="01" title="Dernières détections" />
         {rows.length ? (
           <div className="grid gap-3 lg:grid-cols-2">
             {rows.map((row) => (
@@ -180,8 +213,8 @@ export default async function Opportunities() {
           </p>
         )}
       </section>
-      <Delays userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
       <Comparison since={new Date(now.getTime() - 90 * 86_400_000)} />
+      <Delays userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
     </div>
   );
 }

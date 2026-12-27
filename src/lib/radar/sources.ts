@@ -40,7 +40,9 @@ export async function prices(symbol: string) {
   return result;
 }
 
-export async function headlines(symbol: string): Promise<Article[] | null> {
+type ArticleWithSummary = Article & { summary?: string };
+
+export async function headlines(symbol: string): Promise<ArticleWithSummary[] | null> {
   const key = process.env.FINNHUB_API_KEY;
   if (!key) return null;
   const now = Date.now();
@@ -58,7 +60,7 @@ export async function headlines(symbol: string): Promise<Article[] | null> {
       signal: AbortSignal.timeout(7000),
     });
     if (!res.ok) return null;
-    const items: Article[] = [];
+    const items: ArticleWithSummary[] = [];
     for (const row of await res.json()) {
       const time = Number(row.datetime) * 1000;
       if (
@@ -72,6 +74,7 @@ export async function headlines(symbol: string): Promise<Article[] | null> {
       items.push({
         time,
         headline: row.headline.slice(0, 220),
+        ...(typeof row.summary === "string" ? { summary: row.summary.slice(0, 320) } : {}),
         url: row.url,
         source: String(row.source || "Finnhub").slice(0, 50),
       });

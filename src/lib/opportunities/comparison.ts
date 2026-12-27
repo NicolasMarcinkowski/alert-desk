@@ -26,3 +26,24 @@ export function compare(rows: Sample[]) {
     { label: "IA · attente ou écartées", sample: other },
   ].map(({ label, sample }) => ({ label, stats: summarize(sample.map((s) => s.net)) }));
 }
+
+// Chaque opportunité compte une fois, y compris si les deux variantes
+// s'abstiennent. Les résultats proviennent tous du moteur commun.
+export function compareNews(rows: Sample[]) {
+  const pairs = rows.flatMap((row) => {
+    if (!row.filterPassed || !row.analyzedAt || row.analyzedAt >= row.entryAt) return [];
+    const data = row.analysis as { newsUsed?: number; withoutNews?: unknown; controlAt?: string } | null;
+    if (!data?.newsUsed || !data.controlAt || !(Date.parse(data.controlAt) < row.entryAt.getTime())) return [];
+    const primary = parseReview(data);
+    const control = parseReview(data.withoutNews);
+    if (!primary || !control) return [];
+    return [{ withNews: primary.verdict === "WATCH", withoutNews: control.verdict === "WATCH", net: row.net }];
+  });
+  return {
+    n: pairs.length,
+    changed: pairs.filter((p) => p.withNews !== p.withoutNews).length,
+    withNews: summarize(pairs.filter((p) => p.withNews).map((p) => p.net)),
+    withoutNews: summarize(pairs.filter((p) => p.withoutNews).map((p) => p.net)),
+    difference: summarize(pairs.map((p) => (Number(p.withNews) - Number(p.withoutNews)) * p.net)),
+  };
+}
