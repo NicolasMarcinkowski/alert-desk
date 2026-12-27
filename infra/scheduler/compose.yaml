@@ -1,0 +1,31 @@
+# Planificateur d'Alert Desk : appelle les routes cron de l'app (intraday,
+# setups, nightly) et sauvegarde la base chaque nuit. La crontab du NAS n'est
+# pas accessible sans root : tout passe par ce conteneur, relancé avec les autres.
+services:
+  scheduler:
+    build: ./infra/scheduler
+    container_name: alert-desk-cron
+    restart: unless-stopped
+    depends_on: [app]
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    environment:
+      TZ: UTC
+      ALERT_DESK_URL: http://app:3000
+      CRON_SECRET: ${CRON_SECRET:?Set CRON_SECRET in .env on NAS}
+      DB_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_DIR: /backups
+      LOG_DIR: /logs
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+      - ./logs:/logs
+    # L'image de base déclare un volume de données : inutile ici.
+    tmpfs:
+      - /var/lib/postgresql

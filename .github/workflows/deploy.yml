@@ -107,9 +107,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Package IBKR and AI runner configuration
+      - name: Package IBKR, AI runner, scheduler and NAS scripts
         run: |
-          echo "IBKR_FILES=$(tar czf - infra/ibkr/{compose.yaml,Dockerfile,feed.py} infra/ai-runner/{compose.yaml,Dockerfile,run.mjs} | base64 -w0)" >> "$GITHUB_ENV"
+          echo "IBKR_FILES=$(tar czf - infra/ibkr/{compose.yaml,Dockerfile,feed.py} infra/ai-runner/{compose.yaml,Dockerfile,run.mjs} infra/scheduler/{compose.yaml,Dockerfile,crontab} scripts/{backup.sh,restore.sh,cron-call.sh} | base64 -w0)" >> "$GITHUB_ENV"
       - name: Deploy to NAS via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -134,6 +134,10 @@ jobs:
               set -- "$@" -f infra/ai-runner/compose.yaml
               docker compose "$@" build ai-runner
             fi
+            # Planificateur (routes cron + sauvegarde) : toujours présent.
+            mkdir -p backups logs
+            set -- "$@" -f infra/scheduler/compose.yaml
+            docker compose "$@" build scheduler
             docker compose "$@" pull app
             docker compose "$@" up -d
             for attempt in $(seq 1 36); do

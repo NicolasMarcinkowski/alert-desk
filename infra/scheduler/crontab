@@ -1,0 +1,7 @@
+# Alert Desk — tâches planifiées, en UTC (le conteneur est en UTC).
+# Les routes filtrent elles-mêmes leurs horaires, heure d'été comprise ; un appel
+# hors fenêtre ne fait que tracer son passage (Réglages › Santé).
+*/15 13-21 * * 1-5 sh /scripts/cron-call.sh intraday
+36,46,56 19,20 * * 1-5 sh /scripts/cron-call.sh setups
+0 7 * * * sh /scripts/cron-call.sh nightly
+0 2 * * * sh /scripts/backup.sh >> /logs/backup.log 2>&1

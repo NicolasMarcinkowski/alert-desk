@@ -81,8 +81,10 @@ export async function POST(request: Request) {
   const rearmMode = (REARM_MODES as readonly string[]).includes(body.rearmMode)
     ? body.rearmMode
     : "AUTO_ON_RECROSS";
-  const notifyTelegram = body.notifyTelegram !== false;
-  const notifyDiscord = body.notifyDiscord === true;
+  // Discord par défaut ; Telegram seulement s'il est demandé. L'inverse
+  // rendait muette une alerte créée sans canal Telegram configuré.
+  const notifyTelegram = body.notifyTelegram === true;
+  const notifyDiscord = body.notifyDiscord !== false;
 
   let symbol: string | undefined;
   let instrumentId: string | undefined;

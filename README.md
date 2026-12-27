@@ -39,9 +39,11 @@ Dans Client Portal IBKR → *Performance & Reports* → *Flex Queries* :
 - Push sur `main` → GitHub Actions build l'image → GHCR → SSH sur le NAS → `docker compose pull && up -d` dans `/volume1/docker/alert-desk/` (secrets `NAS_HOST/USERNAME/PASSWORD/PORT`).
 - Sur le NAS : créer le dossier, y copier `docker-compose.prod.yaml` + un `.env` complété (voir `.env.example`). Port hôte : **3020**.
 - **Reverse proxy** (domaine HTTPS, requis pour Google OAuth) : sous-domaine → `NAS:3020`. Pour le flux SSE `/api/stream` : désactiver le buffering (`X-Accel-Buffering: no` est envoyé par l'app ; côté nginx prévoir `proxy_buffering off`, et un `read timeout` généreux).
-- **Cron NAS** (jalon M1) :
-  - toutes les 15 min, lun–ven 15h–22h30 (Paris) : `curl -H "Authorization: Bearer $CRON_SECRET" https://<domaine>/api/cron/intraday`
-  - une fois par nuit vers 08h00 (Paris) : `curl -H "Authorization: Bearer $CRON_SECRET" https://<domaine>/api/cron/nightly`
+- **Tâches planifiées** : le conteneur `alert-desk-cron` (`infra/scheduler`, livré et relancé par le workflow) appelle les routes cron avec `CRON_SECRET` — la crontab du NAS UGREEN n'est pas accessible sans root. Horaires en UTC dans `infra/scheduler/crontab` :
+  - `/api/cron/intraday` toutes les 15 min, lun–ven 13 h–21 h (la route filtre `MARKET_HOURS_UTC`) ;
+  - `/api/cron/setups` à :36, :46 et :56 de 19 h et 20 h (la route ne travaille que dans les 25 dernières minutes de la séance US) ;
+  - `/api/cron/nightly` à 07 h 00.
+  Journal : `logs/cron.log`. État : Réglages › Santé. À la main depuis le NAS : `sh scripts/cron-call.sh nightly`.
 
 ### Sonde de santé Docker
 
@@ -64,14 +66,13 @@ Les annotations du journal (stratégie/tags/notes/note) et les ordres saisis
 manuellement n'existent **que** dans Postgres — non rejouables depuis IBKR.
 Un `pg_dump` quotidien est le seul filet contre une perte de disque.
 
-- **Cron NAS** (quotidien 03h00), depuis `/volume1/docker/alert-desk` :
-  ```cron
-  0 3 * * *  cd /volume1/docker/alert-desk && ./scripts/backup.sh >> backup.log 2>&1
-  ```
-  Le script (`scripts/backup.sh`) fait un dump `-Fc` compressé et vérifié dans
-  `BACKUP_DIR` (déf. `/volume1/backups/alert-desk`), avec rotation à
-  `RETENTION_DAYS` jours (déf. 30). Il lit `POSTGRES_USER/DB` depuis le `.env`.
-  Idéalement, `BACKUP_DIR` pointe vers un **autre disque** que `./data`.
+- **Chaque nuit à 02 h 00 UTC**, le conteneur `alert-desk-cron` lance
+  `scripts/backup.sh` : dump `-Fc` compressé et vérifié dans
+  `/volume1/docker/alert-desk/backups`, rotation à `RETENTION_DAYS` jours
+  (déf. 30), journal dans `logs/backup.log`. À la main depuis le NAS :
+  `cd /volume1/docker/alert-desk && BACKUP_DIR=./backups sh scripts/backup.sh`.
+  Les dumps sont sur le **même volume** que `./data` : une copie hors du NAS
+  reste à mettre en place.
 - **Restauration** : `./scripts/restore.sh <fichier.dump.gz>` (arrête l'app
   d'abord : `docker compose -f docker-compose.prod.yaml stop app`).
 - Roundtrip dump→restore vérifié (comptes et annotations préservés).

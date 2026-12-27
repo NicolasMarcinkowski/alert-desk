@@ -146,8 +146,8 @@ export function AlertsPanel({
   const [period, setPeriod] = useState("14");
   const [fast, setFast] = useState("9");
   const [slow, setSlow] = useState("21");
-  const [notifyTelegram, setNotifyTelegram] = useState(true);
-  const [notifyDiscord, setNotifyDiscord] = useState(false);
+  const [notifyTelegram, setNotifyTelegram] = useState(false);
+  const [notifyDiscord, setNotifyDiscord] = useState(true);
   const [cooldownSeconds, setCooldownSeconds] = useState(300);
   const [rearmMode, setRearmMode] =
     useState<AlertRuleView["rearmMode"]>("AUTO_ON_RECROSS");
@@ -402,18 +402,18 @@ export function AlertsPanel({
           <label className="flex items-center gap-1.5 text-xs">
             <input
               type="checkbox"
-              checked={notifyTelegram}
-              onChange={(e) => setNotifyTelegram(e.target.checked)}
-            />
-            Telegram
-          </label>
-          <label className="flex items-center gap-1.5 text-xs">
-            <input
-              type="checkbox"
               checked={notifyDiscord}
               onChange={(e) => setNotifyDiscord(e.target.checked)}
             />
             Discord
+          </label>
+          <label className="flex items-center gap-1.5 text-xs">
+            <input
+              type="checkbox"
+              checked={notifyTelegram}
+              onChange={(e) => setNotifyTelegram(e.target.checked)}
+            />
+            Telegram
           </label>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-ink-soft">
