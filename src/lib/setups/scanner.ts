@@ -292,7 +292,7 @@ async function notifyUsers(text: string): Promise<number> {
   const userIds = [...new Set(channels.map((c) => c.userId))];
   let delivered = 0;
   for (const userId of userIds) {
-    const deliveries = await dispatchToUser(userId, { telegram: true, discord: true }, text);
+    const deliveries = await dispatchToUser(userId, { telegram: true, discord: true }, text, "signals");
     delivered += Object.values(deliveries).filter((d) => d.ok).length;
   }
   return delivered;

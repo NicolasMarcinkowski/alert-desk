@@ -78,11 +78,14 @@ function ChannelForm({
 }
 
 export function NotificationsPanel({
+  children,
   channels,
   morningBrief,
   aiIdeas,
   ideasProviders,
 }: {
+  /** Salons Discord et destinations, placés juste sous les deux canaux */
+  children?: ReactNode;
   channels: ChannelsState;
   morningBrief: boolean;
   aiIdeas: boolean;
@@ -180,10 +183,14 @@ export function NotificationsPanel({
               )}
             </>
           ) : (
-            <>Paramètres du salon → Intégrations → Webhooks → copier l’URL.</>
+            <>Paramètres du salon → Intégrations → Webhooks → copier l’URL. C’est le salon par défaut : il
+              reçoit tout ce qui n’est pas dirigé ailleurs, y compris tes alertes personnelles, tes plans et
+              le brief du matin.</>
           )}
         </ChannelForm>
       ))}
+
+      {children}
 
       {(["morningBrief", "aiIdeas"] as const).map((setting) => {
         const pending = feedback(setting)?.kind === "pending";
@@ -239,7 +246,7 @@ export function NotificationsPanel({
           disabled={busy}
           className="cursor-pointer rounded-lg border border-edge bg-surface-2 px-4 py-2 text-sm font-medium hover:border-accent/50 disabled:opacity-50"
         >
-          Envoyer un message de test
+          Envoyer un message de test (Telegram et salon des alertes personnelles)
         </button>
         <ActionStatus feedback={feedback("test")} />
       </div>

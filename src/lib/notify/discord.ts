@@ -7,7 +7,8 @@ export async function sendDiscord(webhookUrl: string, text: string): Promise<Sen
     const res = await fetch(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: text }),
+      // allowed_mentions vide : aucun @everyone, @here, rôle ou membre n'est notifié par un texte
+      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
       // Sans timeout, un endpoint muet suspend tout le dispatch d'alertes.
       signal: AbortSignal.timeout(10_000),
     });

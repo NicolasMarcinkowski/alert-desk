@@ -29,6 +29,7 @@ import type {
   RearmMode,
 } from "@/generated/prisma";
 import { dispatchToUser } from "@/lib/notify/dispatch";
+import { categoryOfRule } from "@/lib/notify/routing";
 import { formatSignedMoney } from "@/lib/utils/format";
 import type { Quote } from "@/lib/marketdata/types";
 import { getBars } from "@/lib/marketdata/bar-cache";
@@ -506,7 +507,8 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
   const deliveries = await dispatchToUser(
     rule.userId,
     { telegram: rule.notifyTelegram, discord: rule.notifyDiscord },
-    message
+    message,
+    categoryOfRule(rule.params.managedBy)
   );
   await prisma.alertEvent.update({
     where: { id: event.id },

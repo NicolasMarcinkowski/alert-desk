@@ -43,6 +43,14 @@ export function breakoutSubscribers(allowedEmails: string[]): Promise<Subscriber
   });
 }
 
+async function discordOff(userId: string): Promise<boolean> {
+  const route = await prisma.notificationRoute.findUnique({
+    where: { userId_category: { userId, category: "opportunities" } },
+    select: { mode: true },
+  });
+  return route?.mode === "OFF";
+}
+
 async function deliver(
   opportunityId: string,
   userId: string,
@@ -109,9 +117,11 @@ export async function sendBreakout(
       const wanted: Channel[] = [];
       if (sub.opportunityTelegram) wanted.push("telegram");
       if (sub.opportunityDiscord) wanted.push("discord");
-      const channels = await userChannels(sub.id);
+      const channels = await userChannels(sub.id, "opportunities");
+      const off = await discordOff(sub.id);
       return Promise.allSettled(
-        wanted.map((channel) => {
+        // Catégorie désactivée dans Réglages : silence, aucun envoi n'est même réservé
+        wanted.filter((channel) => !(channel === "discord" && off)).map((channel) => {
           const config = channels[channel];
           const target = config && "target" in config ? config.target : null;
           return deliver(opportunityId, sub.id, channel, target, text, confirmedAt);

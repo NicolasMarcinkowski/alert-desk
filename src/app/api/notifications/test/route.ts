@@ -9,7 +9,9 @@ export async function POST() {
   const deliveries = await dispatchToUser(
     session.user.id,
     { telegram: true, discord: true },
-    "ALERT DESK — message de test. Les notifications fonctionnent."
+    "ALERT DESK — message de test. Les notifications fonctionnent.",
+    // Le test général vise Telegram et le salon Discord des alertes personnelles
+    "alerts"
   );
 
   if (Object.keys(deliveries).length === 0) {

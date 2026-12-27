@@ -44,7 +44,7 @@ export async function sendMorningBriefs(now = Date.now()): Promise<void> {
         data: { briefSentDay: today },
       });
       if (claimed.count === 0 || lines.length === 0) continue;
-      void dispatchToUser(id, { telegram: true, discord: true }, briefMessage(lines)).catch(
+      void dispatchToUser(id, { telegram: true, discord: true }, briefMessage(lines), "brief").catch(
         (e) => console.error(`[brief] envoi ${id}:`, e)
       );
     } catch (e) {

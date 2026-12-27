@@ -59,6 +59,9 @@ export async function PUT(request: Request) {
         update: {
           configEncrypted: seal(JSON.stringify({ webhookUrl })),
           enabled: true,
+          // Nouveau webhook : le dernier essai portait sur l'ancien
+          lastTestAt: null,
+          lastTestOk: null,
         },
       });
     }

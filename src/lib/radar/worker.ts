@@ -87,7 +87,7 @@ async function record(
     .replaceAll("@", "＠");
   await Promise.all(
     subscribers.map(async (sub) => {
-      const result = await dispatchToUser(sub.userId, sub, text);
+      const result = await dispatchToUser(sub.userId, sub, text, "radar");
       if (Object.values(result).some((r) => !r.ok))
         console.warn("[radar] notification non livrée");
     }),
