@@ -7,7 +7,9 @@ import { prisma } from "@/lib/db/client";
 import { symbols } from "@/lib/radar/patterns";
 import { coverage, enabled } from "@/lib/opportunities/worker";
 import { CHECK_DELAY, CHECK_GRACE, type Detection } from "@/lib/opportunities/detector";
-import { MAX_CALLS, MODEL, parseReview } from "@/lib/opportunities/analysis";
+import { storedNews } from "@/lib/opportunities/news";
+import { pilotConfig, REVIEW_MS } from "@/lib/opportunities/pilot";
+import { MODEL, parseReview } from "@/lib/opportunities/analysis";
 import { STATUS_LABELS, type DeliveryStatus } from "@/lib/opportunities/delivery";
 import { Comparison } from "./Comparison";
 import { Delays } from "./Delays";
@@ -30,6 +32,7 @@ async function preferences(form: FormData) {
     where: { id: userId },
     data: {
       opportunityAlerts: form.has("personal"),
+      opportunityPersonalAi: form.has("personal") && form.has("personalAi"),
       opportunityTelegram: form.has("telegram"),
       opportunityDiscord: form.has("discord"),
     },
@@ -51,9 +54,18 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
   const age = now - row.detectedAt.getTime();
   const context = row.context as Detection["context"];
   const ai = parseReview(row.analysis);
+  const news = storedNews(row.analysis);
+  const info = row.analysis as { newsUsed?: number; observedAt?: string; newsState?: string; controlState?: string; withoutNews?: unknown } | null;
+  const control = parseReview(info?.withoutNews);
   const review = ai ? { WATCH: "À surveiller", WAIT: "Attendre", DISCARD: "Écartée" }[ai.verdict] :
     row.analysisState === "OFF" ? "Désactivée" : row.analysisState === "LIMIT" ? "Quota atteint" :
-    row.analysisState === "PENDING" && age < 20_000 ? "En cours…" : "Indisponible";
+    row.analysisState === "LATE" ? "Délai dépassé" : row.analysisState === "SKIPPED" ? "Filtre non favorable" :
+    row.analysisState === "PENDING" && age < REVIEW_MS ? "En cours…" : "Indisponible";
+  const missing = [
+    context.movePct === null && "variation sur 5 min",
+    context.benchmarkPct === null && context.benchmark,
+    context.typicalPct === null && "amplitude habituelle",
+  ].filter(Boolean);
   const checking = !row.checkedAt && age < CHECK_DELAY + CHECK_GRACE;
   return (
     <article className="space-y-3 rounded-xl border border-edge bg-surface p-4 text-sm">
@@ -63,7 +75,7 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
         <span className="ml-auto font-mono text-xs text-ink-soft">{clock.format(row.detectedAt)} NY</span>
       </div>
       <p className="text-ink-soft">
-        {row.userId ? "Alerte privée" : "Cassure d’ouverture"} · seuil {Number(row.level).toLocaleString("fr-FR", { maximumFractionDigits: 6 })} $
+        {row.userId ? "Alerte privée" : "Cassure d’ouverture"} · v{row.strategyVersion} · seuil {Number(row.level).toLocaleString("fr-FR", { maximumFractionDigits: 6 })} $
       </p>
       <div className="flex flex-wrap items-baseline gap-2">
         <span className="font-mono text-xl">{Number(row.price).toFixed(2)} $</span>
@@ -84,15 +96,45 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
       <p className="text-xs text-ink-soft">
         5 min · {pct(context.movePct)} · {context.benchmark} {pct(context.benchmarkPct)} · amplitude habituelle {pct(context.typicalPct)} <FreshnessBadge kind="stale" />
       </p>
+      {missing.length > 0 && <p className="text-xs text-warn">Données manquantes · {missing.join(", ")}</p>}
       {deliveries.length > 0 && (
         <p className="text-xs text-ink-soft">
           {"Notification · "}
           {deliveries.map((d) => sent(d, row.tickAt)).join(" · ")}
         </p>
       )}
+      {news.length > 0 ? (
+        <details className="rounded-lg border border-edge p-3 text-xs">
+          <summary className="cursor-pointer font-medium">
+            Actualités · {news.length} {ai && info?.newsUsed != null && ` · ${info.newsUsed} transmis à l’IA`}
+          </summary>
+          {info?.observedAt && Number.isFinite(Date.parse(info.observedAt)) && <p className="mt-2 text-ink-soft">
+            Relevé du {clock.format(new Date(info.observedAt))} NY
+          </p>}
+          <ul className="mt-2 divide-y divide-edge">
+            {news.map((item) => (
+              <li key={item.headline} className="space-y-1 py-2 leading-relaxed">
+                <p className="text-ink-soft">{item.source || "Finnhub"} · {clock.format(item.publishedAt)} NY</p>
+                {item.url ? <a href={item.url} className="block break-words text-accent hover:underline"
+                  target="_blank" rel="noopener noreferrer">{item.headline} ↗</a> : <p>{item.headline}</p>}
+                {item.summary && <p className="break-words text-ink-soft">{item.summary}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : <p className="text-xs text-ink-soft">{info?.newsState === "STALE" ? "Relevé Finnhub trop ancien à la détection." : info?.observedAt
+        ? "Aucun titre récent dans le relevé Finnhub."
+        : "Actualités indisponibles à la détection."}</p>}
       <p className="font-medium">IA à l’essai · {review}
         {ai && row.analyzedAt && <span className="ml-2 text-xs text-ink-soft">+{((row.analyzedAt.getTime() - row.detectedAt.getTime()) / 1000).toFixed(1)} s</span>}
       </p>
+      {control && <p className="text-xs text-ink-soft">
+        Avis sans actualités · {{ WATCH: "À surveiller", WAIT: "Attendre", DISCARD: "Écartée" }[control.verdict]}
+      </p>}
+      {info?.controlState && !control && <p className="text-xs text-ink-soft">
+        Avis sans actualités · {info.controlState === "LATE" ? "Délai dépassé" :
+          info.controlState === "PENDING" && age < REVIEW_MS ? "En cours…" : "Indisponible"}
+      </p>}
       {ai && <div className="space-y-1 break-words leading-relaxed text-ink-soft">
         <p>{ai.reason}</p><p><span className="text-warn">Risque · </span>{ai.risk}</p>
       </div>}
@@ -104,16 +146,18 @@ export default async function Opportunities() {
   const userId = (await auth())?.user.id;
   if (!userId) redirect("/login");
   const now = new Date();
-  const [user, rows, budget, channels] = await Promise.all([
+  const pilot = pilotConfig(process.env);
+  const [user, rows, budget, daily, channels] = await Promise.all([
     prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { opportunityAlerts: true, opportunityTelegram: true, opportunityDiscord: true },
+      select: { opportunityAlerts: true, opportunityPersonalAi: true, opportunityTelegram: true, opportunityDiscord: true },
     }),
     prisma.opportunity.findMany({
       where: { OR: [{ userId: null }, { userId }] },
       orderBy: { detectedAt: "desc" }, take: 30,
     }),
     prisma.opportunityBudget.findUnique({ where: { month: now.toISOString().slice(0, 7) } }),
+    prisma.opportunityDailyBudget.findUnique({ where: { day: now.toISOString().slice(0, 10) } }),
     prisma.notificationChannel.findMany({ where: { userId, enabled: true }, select: { type: true } }),
   ]);
   // Chacun ne lit que ses propres envois
@@ -141,8 +185,8 @@ export default async function Opportunities() {
             {!enabled() ? "Détection désactivée" : !active ? "Finnhub non configuré" :
               `Finnhub · ${live.length}/${symbols.length} titres reçus depuis moins de 5 s`}
           </span>
-          <span className="text-ink-soft">{process.env.OPPORTUNITIES_OPENAI_KEY ?
-            `${MODEL} · ${budget?.calls ?? 0}/${MAX_CALLS} appels ce mois UTC` : "IA désactivée · analyse locale"}</span>
+          <span className="text-ink-soft">{pilot.mode === "local" ? "Suivi local · sans appel IA" :
+            `${MODEL} · ${pilot.mode === "compare" ? "Comparaison" : "Avis ponctuel"} · ${daily?.calls ?? 0}/${pilot.daily} jour · ${budget?.calls ?? 0}/${pilot.monthly} mois UTC`}</span>
         </div>
         <details className="rounded-xl border border-edge bg-surface p-4 text-sm">
           <summary className="cursor-pointer font-medium">Titres, alertes personnelles et notifications</summary>
@@ -152,7 +196,7 @@ export default async function Opportunities() {
             Après un démarrage tardif, les cassures attendent la prochaine ouverture complète.
           </p>
           <Preferences
-            values={{ personal: user.opportunityAlerts, telegram: user.opportunityTelegram, discord: user.opportunityDiscord }}
+            values={{ personal: user.opportunityAlerts, personalAi: user.opportunityPersonalAi, telegram: user.opportunityTelegram, discord: user.opportunityDiscord }}
             configured={{
               telegram: channels.some((c) => c.type === "TELEGRAM"),
               discord: channels.some((c) => c.type === "DISCORD"),
@@ -181,7 +225,7 @@ export default async function Opportunities() {
         )}
       </section>
       <Delays userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
-      <Comparison since={new Date(now.getTime() - 90 * 86_400_000)} />
+      <Comparison now={now.getTime()} />
     </div>
   );
 }

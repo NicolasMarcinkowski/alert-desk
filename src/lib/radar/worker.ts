@@ -22,6 +22,7 @@ import {
 } from "./patterns";
 import { explain } from "./analysis";
 import { headlines, prices } from "./sources";
+import { rememberHeadlines } from "./news-cache";
 
 async function record(
   symbol: string,
@@ -95,7 +96,14 @@ async function record(
 }
 
 export async function scan(symbol: string) {
-  const [bars, news] = await Promise.all([prices(symbol), headlines(symbol)]);
+  const [bars, { news, newsObservedAt }] = await Promise.all([
+    prices(symbol),
+    headlines(symbol).then((news) => {
+      const newsObservedAt = Date.now();
+      rememberHeadlines(symbol, news, newsObservedAt);
+      return { news, newsObservedAt };
+    }),
+  ]);
   const lookup = new Map(bars.map((b) => [b.t, b]));
   const frames = [5, 15, 60, 390].map((m) => evaluate(bars, m, lookup));
   const updated = new Date();
@@ -109,6 +117,7 @@ export async function scan(symbol: string) {
     })),
     news: news ?? [],
     newsOk: news !== null,
+    newsObservedAt,
   };
   await prisma.radarScan.upsert({
     where: { symbol },
@@ -157,7 +166,7 @@ export async function scan(symbol: string) {
         ...best,
         news: (news ?? []).filter(
           (a) => a.time <= best.end && best.end - a.time <= 6 * 3600000,
-        ),
+        ).map(({ headline, time, source, url }) => ({ headline, time, source, url })),
       },
       (spy) => radarContext(best, frames, lookup, spy),
     );

@@ -27,6 +27,7 @@ model User {
   radarSubscription RadarSubscription?
   opportunities Opportunity[]
   opportunityAlerts Boolean @default(false) @map("opportunity_alerts")
+  opportunityPersonalAi Boolean @default(false) @map("opportunity_personal_ai")
   opportunityTelegram Boolean @default(false) @map("opportunity_telegram")
   /// Cassures publiques confirmées sur Discord — indépendant de Telegram et du Radar
   opportunityDiscord Boolean @default(false) @map("opportunity_discord")
@@ -1209,6 +1210,13 @@ model OpportunityDelivery {
   @@id([opportunityId, userId, channel])
   @@index([userId, confirmedAt])
   @@map("opportunity_deliveries")
+  @@schema("app")
+}
+
+model OpportunityDailyBudget {
+  day   String @id
+  calls Int
+  @@map("opportunity_daily_budget")
   @@schema("app")
 }
 

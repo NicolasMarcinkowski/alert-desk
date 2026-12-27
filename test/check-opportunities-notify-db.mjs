@@ -116,7 +116,8 @@ try {
     trade(time, "SPY", 500);
     for (const symbol of LIVE) trade(time, symbol, i < 25 ? 100 : 102);
   }
-  const id = (symbol) => "orb:1:2026-07-08:" + symbol;
+  const { VERSION } = await import("../src/lib/opportunities/detector.ts");
+  const id = (symbol) => `orb:${VERSION}:2026-07-08:${symbol}`;
   // Cassure publique : première transaction au-dessus de 102, puis son contrôle à +1 min capturé
   async function breakout(symbol, ts) {
     const n = checks.length;

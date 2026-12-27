@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { ActionStatus, SaveButton, type Feedback } from "@/components/ui/SaveButton";
 
 /**
- * Préférences personnelles des Opportunités : trois cases indépendantes,
+ * Préférences personnelles des Opportunités : préférences
  * désactivées par défaut. Une case de canal reste cochable sans canal
  * configuré (elle s'enregistre, rien ne part) : la désactiver l'effacerait
  * du formulaire et décocherait la préférence en silence.
@@ -15,11 +15,13 @@ export function Preferences({
   configured,
   saveAction,
 }: {
-  values: { personal: boolean; telegram: boolean; discord: boolean };
+  values: { personal: boolean; personalAi: boolean; telegram: boolean; discord: boolean };
   configured: { telegram: boolean; discord: boolean };
   saveAction: (data: FormData) => Promise<void>;
 }) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [personal, setPersonal] = useState(values.personal);
+  const [personalAi, setPersonalAi] = useState(values.personal && values.personalAi);
   const pending = feedback?.kind === "pending";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -46,10 +48,22 @@ export function Preferences({
   return (
     <form action={saveAction} onSubmit={submit} onChange={() => setFeedback(null)} className="mt-4 space-y-3">
       <label className="flex items-start gap-2">
-        <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="personal" defaultChecked={values.personal} />
+        <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="personal" checked={personal} onChange={(e) => {
+          setPersonal(e.target.checked);
+          if (!e.target.checked) setPersonalAi(false);
+        }} />
         <span>
-          Analyser mes alertes de prix manuelles sur ces titres en séance. Les analyses restent privées.
-          Si l’IA est active, seules les données de marché et le sens sont transmis à OpenAI.
+          Créer une fiche privée pour mes alertes de prix manuelles sur ces titres en séance.
+          Les notifications de prix habituelles restent indépendantes.
+        </span>
+      </label>
+      <label className="flex items-start gap-2 pl-6">
+        <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="personalAi"
+          disabled={!personal} checked={personalAi} onChange={(e) => setPersonalAi(e.target.checked)} />
+        <span>
+          Autoriser aussi un avis sur ces fiches si le pilote IA est actif.
+          OpenAI reçoit les données de marché, le sens et les actualités disponibles.
+          Mon seuil, mon compte et mon portefeuille restent privés.
         </span>
       </label>
       <label className="flex items-start gap-2">

@@ -1,3 +1,4 @@
+import { sourceUrl } from "@/lib/opportunities/news";
 import type { Bar } from "@/lib/marketdata/bars";
 import { fetchIntradayBars } from "@/lib/marketdata/intraday-bars";
 import { saveIntradayBars } from "@/lib/marketdata/intraday-store";
@@ -40,7 +41,9 @@ export async function prices(symbol: string) {
   return result;
 }
 
-export async function headlines(symbol: string): Promise<Article[] | null> {
+type ArticleWithSummary = Article & { summary?: string };
+
+export async function headlines(symbol: string): Promise<ArticleWithSummary[] | null> {
   const key = process.env.FINNHUB_API_KEY;
   if (!key) return null;
   const now = Date.now();
@@ -58,21 +61,22 @@ export async function headlines(symbol: string): Promise<Article[] | null> {
       signal: AbortSignal.timeout(7000),
     });
     if (!res.ok) return null;
-    const items: Article[] = [];
+    const items: ArticleWithSummary[] = [];
     for (const row of await res.json()) {
-      const time = Number(row.datetime) * 1000;
+      const time = Number(row?.datetime) * 1000;
+      const link = sourceUrl(row?.url);
       if (
         !(time <= now && time > now - 86400000) ||
         typeof row.headline !== "string" ||
-        typeof row.url !== "string" ||
-        !/^https:\/\//i.test(row.url)
+        !link
       )
         continue;
       if (items.some((x) => x.headline === row.headline)) continue;
       items.push({
         time,
         headline: row.headline.slice(0, 220),
-        url: row.url,
+        ...(typeof row.summary === "string" ? { summary: row.summary.slice(0, 320) } : {}),
+        url: link,
         source: String(row.source || "Finnhub").slice(0, 50),
       });
     }

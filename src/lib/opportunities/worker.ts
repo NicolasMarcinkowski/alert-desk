@@ -6,7 +6,11 @@ import type { Quote, SymbolRef } from "@/lib/marketdata/types";
 import { registerSignal } from "@/lib/outcomes/repository";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { symbols } from "@/lib/radar/patterns";
-import { analysisBody, knownNews, MAX_CALLS, MODEL, requestReview } from "./analysis";
+import { headlinesAt } from "@/lib/radar/news-cache";
+import { MODEL } from "./analysis";
+import { newsSnapshot } from "./news";
+import { pilotConfig, reviewPlan, ask, REVIEW_MS } from "./pilot";
+import { reserveReviews } from "./budget";
 import { breakoutMessage } from "./delivery";
 import {
   CHECK_DELAY, CHECK_GRACE, checkLevel, Detector, type Detection, usable, VERSION,
@@ -64,10 +68,10 @@ export function personalSnapshot(q: Quote, direction: 1 | -1, level: number) {
 
 export async function recordPersonal(userId: string, eventId: string, d: Detection) {
   const user = await prisma.user.findUnique({
-    where: { id: userId }, select: { opportunityAlerts: true, email: true },
+    where: { id: userId }, select: { opportunityAlerts: true, opportunityPersonalAi: true, email: true },
   });
   if (user?.opportunityAlerts && user.email && allowed().includes(user.email.toLowerCase())) {
-    await record(`price:${eventId}`, d, userId);
+    await record(`price:${eventId}`, d, userId, user.opportunityPersonalAi);
   }
 }
 
@@ -75,8 +79,16 @@ function allowed() {
   return (process.env.ALLOWED_EMAILS ?? "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-async function record(id: string, d: Detection, owner: string | null) {
-  const key = process.env.OPPORTUNITIES_OPENAI_KEY;
+async function record(id: string, d: Detection, owner: string | null, consent = false) {
+  // Lecture mémoire au signal. Au démarrage, repli sur le dernier relevé persisté,
+  // uniquement s'il était déjà connu. Aucun appel de marché supplémentaire.
+  const scan = headlinesAt(d.symbol, d.detectedAt) ??
+    await prisma.radarScan.findUnique({ where: { symbol: d.symbol } }).catch(() => null);
+  const snapshot = newsSnapshot(scan, d.detectedAt);
+  const config = pilotConfig(process.env);
+  const plan = reviewPlan(config.mode, d, owner !== null, consent, snapshot.news);
+  const analysis = { ...snapshot, mode: config.mode, model: config.mode === "local" ? null : MODEL };
+  const key = process.env.OPPORTUNITIES_OPENAI_KEY?.trim();
   const inserted = await prisma.$transaction(async (tx) => {
     const { count } = await tx.opportunity.createMany({
       skipDuplicates: true,
@@ -84,7 +96,7 @@ async function record(id: string, d: Detection, owner: string | null) {
         id, userId: owner, symbol: d.symbol, direction: d.direction, strategyVersion: VERSION,
         price: d.price.toFixed(6), level: d.level.toFixed(6),
         tickAt: new Date(d.tickAt), detectedAt: new Date(d.detectedAt),
-        context: d.context, filterPassed: d.filterPassed, analysisState: key ? "PENDING" : "OFF",
+        context: d.context, filterPassed: d.filterPassed, analysisState: plan.state, analysis,
       }],
     });
     if (count && owner === null) {
@@ -101,40 +113,54 @@ async function record(id: string, d: Detection, owner: string | null) {
   if (!inserted) return;
   refresh(owner);
   scheduleCheck(id, d, owner);
-  if (key) await analyze(id, d, owner, key);
-}
+  if (plan.state !== "PENDING" || !key) return;
 
-async function analyze(id: string, d: Detection, owner: string | null, key: string) {
-  let analysisState = "ERROR";
-  let analysis;
+  // Après le commit, le contrôle à +1 min et l'alerte personnelle restent indépendants.
   try {
-    const scan = await prisma.radarScan.findUnique({ where: { symbol: d.symbol } });
-    const news = knownNews(scan, d.detectedAt);
-    const body = analysisBody(d, news);
-    if (body && Date.now() - d.detectedAt < 10_000) {
-      // Quota atomique UTC commun à tous les titres et utilisateurs. Un
-      // échec consomme sa réservation. Ni outil payant ni nouvelle tentative.
-      const month = new Date().toISOString().slice(0, 7);
-      const reserved = await prisma.$executeRaw`
-        INSERT INTO app.opportunity_budget (month, calls) VALUES (${month}, 1)
-        ON CONFLICT (month) DO UPDATE SET calls = opportunity_budget.calls + 1
-        WHERE opportunity_budget.calls < ${MAX_CALLS}`;
-      if (!reserved) analysisState = "LIMIT";
-      else {
-        const review = await requestReview(body, key);
-        if (review) {
-          analysis = { ...review, model: MODEL, news, observedAt: scan?.updated.toISOString() ?? null };
-          analysisState = "DONE";
-        }
-      }
+    const now = Date.now();
+    const expired = now - d.detectedAt >= REVIEW_MS;
+    if (expired || !await reserveReviews(config, plan.control ? 2 : 1, now)) {
+      await prisma.opportunity.update({
+        where: { id }, data: { analysisState: expired ? "LATE" : "LIMIT" },
+      });
+      refresh(owner);
+      return;
+    }
+    const primary = ask(plan.body, key, d.detectedAt);
+    const control = plan.control ? ask(plan.control, key, d.detectedAt) : null;
+    const answer = await primary;
+    const result = {
+      ...analysis, ...answer.review, newsUsed: plan.count,
+      controlState: control ? "PENDING" : null,
+    };
+    await prisma.opportunity.update({
+      where: { id },
+      data: {
+        analysisState: answer.state, analysis: result,
+        analyzedAt: answer.review ? new Date(answer.receivedAt) : null,
+      },
+    });
+    refresh(owner);
+    if (control) {
+      // Dater à la réception effective, même si le témoin a répondu le premier.
+      const other = await control;
+      await prisma.opportunity.update({
+        where: { id },
+        data: { analysis: {
+          ...result, controlState: other.state, withoutNews: other.review,
+          controlAt: other.review ? new Date(other.receivedAt).toISOString() : null,
+        } },
+      });
+      refresh(owner);
     }
   } catch {
-    console.warn("[opportunités] analyse indisponible");
+    // Conserver l'avis principal si seule l'écriture du témoin échoue.
+    await prisma.opportunity.updateMany({
+      where: { id, analysisState: "PENDING" }, data: { analysisState: "ERROR" },
+    });
+    refresh(owner);
+    console.warn("[opportunités] avis indisponible");
   }
-  await prisma.opportunity.update({
-    where: { id }, data: { analysisState, analysis, analyzedAt: new Date() },
-  });
-  refresh(owner);
 }
 
 function scheduleCheck(id: string, d: Detection, owner: string | null) {
