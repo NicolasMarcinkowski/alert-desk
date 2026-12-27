@@ -1,7 +1,6 @@
 "use client";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useFormStatus } from "react-dom";
 
 export function Refresh() {
   const router = useRouter();
@@ -25,11 +24,4 @@ export function Refresh() {
     };
   }, [router]);
   return null;
-}
-
-export function SavePreferences() {
-  const { pending } = useFormStatus();
-  return <button disabled={pending} className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-bg">
-    {pending ? "Enregistrement…" : "Enregistrer"}
-  </button>;
 }

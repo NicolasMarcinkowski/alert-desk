@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import type { Opportunity } from "@/generated/prisma";
+import type { Opportunity, OpportunityDelivery } from "@/generated/prisma";
 import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
@@ -9,8 +8,11 @@ import { symbols } from "@/lib/radar/patterns";
 import { coverage, enabled } from "@/lib/opportunities/worker";
 import { CHECK_DELAY, CHECK_GRACE, type Detection } from "@/lib/opportunities/detector";
 import { MAX_CALLS, MODEL, parseReview } from "@/lib/opportunities/analysis";
+import { STATUS_LABELS, type DeliveryStatus } from "@/lib/opportunities/delivery";
 import { Comparison } from "./Comparison";
-import { Refresh, SavePreferences } from "./Refresh";
+import { Delays } from "./Delays";
+import { Preferences } from "./Preferences";
+import { Refresh } from "./Refresh";
 
 export const dynamic = "force-dynamic";
 const clock = new Intl.DateTimeFormat("fr-FR", {
@@ -26,12 +28,26 @@ async function preferences(form: FormData) {
   if (!userId) redirect("/login");
   await prisma.user.update({
     where: { id: userId },
-    data: { opportunityAlerts: form.has("personal"), opportunityTelegram: form.has("telegram") },
+    data: {
+      opportunityAlerts: form.has("personal"),
+      opportunityTelegram: form.has("telegram"),
+      opportunityDiscord: form.has("discord"),
+    },
   });
   revalidatePath("/opportunites");
 }
 
-function EventCard({ row, now }: { row: Opportunity; now: number }) {
+const CHANNEL_NAMES: Record<string, string> = { telegram: "Telegram", discord: "Discord" };
+
+// Mes envois pour cette cassure : acceptation par le service, pas réception sur le téléphone
+function sent(d: OpportunityDelivery, tickAt: Date) {
+  const name = CHANNEL_NAMES[d.channel] ?? d.channel;
+  if (d.status !== "ACCEPTED" || !d.acceptedAt) return `${name} · ${STATUS_LABELS[d.status as DeliveryStatus] ?? d.status}`;
+  const seconds = (d.acceptedAt.getTime() - tickAt.getTime()) / 1000;
+  return `${name} · accepté ${seconds.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s après la transaction`;
+}
+
+function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; deliveries: OpportunityDelivery[] }) {
   const age = now - row.detectedAt.getTime();
   const context = row.context as Detection["context"];
   const ai = parseReview(row.analysis);
@@ -68,6 +84,12 @@ function EventCard({ row, now }: { row: Opportunity; now: number }) {
       <p className="text-xs text-ink-soft">
         5 min · {pct(context.movePct)} · {context.benchmark} {pct(context.benchmarkPct)} · amplitude habituelle {pct(context.typicalPct)} <FreshnessBadge kind="stale" />
       </p>
+      {deliveries.length > 0 && (
+        <p className="text-xs text-ink-soft">
+          {"Notification · "}
+          {deliveries.map((d) => sent(d, row.tickAt)).join(" · ")}
+        </p>
+      )}
       <p className="font-medium">IA à l’essai · {review}
         {ai && row.analyzedAt && <span className="ml-2 text-xs text-ink-soft">+{((row.analyzedAt.getTime() - row.detectedAt.getTime()) / 1000).toFixed(1)} s</span>}
       </p>
@@ -82,16 +104,23 @@ export default async function Opportunities() {
   const userId = (await auth())?.user.id;
   if (!userId) redirect("/login");
   const now = new Date();
-  const [user, rows, budget] = await Promise.all([
+  const [user, rows, budget, channels] = await Promise.all([
     prisma.user.findUniqueOrThrow({
-      where: { id: userId }, select: { opportunityAlerts: true, opportunityTelegram: true },
+      where: { id: userId },
+      select: { opportunityAlerts: true, opportunityTelegram: true, opportunityDiscord: true },
     }),
     prisma.opportunity.findMany({
       where: { OR: [{ userId: null }, { userId }] },
       orderBy: { detectedAt: "desc" }, take: 30,
     }),
     prisma.opportunityBudget.findUnique({ where: { month: now.toISOString().slice(0, 7) } }),
+    prisma.notificationChannel.findMany({ where: { userId, enabled: true }, select: { type: true } }),
   ]);
+  // Chacun ne lit que ses propres envois
+  const deliveries = await prisma.opportunityDelivery.findMany({
+    where: { userId, opportunityId: { in: rows.map((row) => row.id) } },
+    orderBy: { channel: "asc" },
+  });
   const active = enabled() && Boolean(process.env.FINNHUB_API_KEY);
   const live = coverage(now.getTime());
   return (
@@ -116,35 +145,34 @@ export default async function Opportunities() {
             `${MODEL} · ${budget?.calls ?? 0}/${MAX_CALLS} appels ce mois UTC` : "IA désactivée · analyse locale"}</span>
         </div>
         <details className="rounded-xl border border-edge bg-surface p-4 text-sm">
-          <summary className="cursor-pointer font-medium">Titres, alertes personnelles et Telegram</summary>
+          <summary className="cursor-pointer font-medium">Titres, alertes personnelles et notifications</summary>
           <p className="mt-4 text-xs leading-relaxed text-ink-soft">{symbols.join(" · ")}</p>
           <p className="mt-2 text-xs text-ink-soft">
             Transactions récentes · {live.join(", ") || "aucune"}. La surveillance nécessite une place WebSocket disponible.
             Après un démarrage tardif, les cassures attendent la prochaine ouverture complète.
           </p>
-          <form action={preferences} className="mt-4 space-y-3">
-            <label className="flex items-start gap-2">
-              <input className="mt-1" type="checkbox" name="personal" defaultChecked={user.opportunityAlerts} />
-              Analyser mes alertes de prix manuelles sur ces titres en séance. Les analyses restent privées.
-              Si l’IA est active, seules les données de marché et le sens sont transmis à OpenAI.
-            </label>
-            <label className="flex items-start gap-2">
-              <input className="mt-1" type="checkbox" name="telegram" defaultChecked={user.opportunityTelegram} />
-              Recevoir sur Telegram les cassures automatiques retenues par le filtre local et encore valables après une minute, indépendamment de l’IA.
-            </label>
-            <div className="flex flex-wrap items-center gap-4">
-              <SavePreferences />
-              <Link className="text-accent" href="/alertes">Créer une alerte de prix →</Link>
-              <Link className="text-accent" href="/reglages?tab=notifs">Configurer Telegram →</Link>
-            </div>
-          </form>
+          <Preferences
+            values={{ personal: user.opportunityAlerts, telegram: user.opportunityTelegram, discord: user.opportunityDiscord }}
+            configured={{
+              telegram: channels.some((c) => c.type === "TELEGRAM"),
+              discord: channels.some((c) => c.type === "DISCORD"),
+            }}
+            saveAction={preferences}
+          />
         </details>
       </header>
       <section>
         <h2 className="mb-3 text-lg font-semibold">Dernières détections</h2>
         {rows.length ? (
           <div className="grid gap-3 lg:grid-cols-2">
-            {rows.map((row) => <EventCard key={row.id} row={row} now={now.getTime()} />)}
+            {rows.map((row) => (
+              <EventCard
+                key={row.id}
+                row={row}
+                now={now.getTime()}
+                deliveries={deliveries.filter((d) => d.opportunityId === row.id)}
+              />
+            ))}
           </div>
         ) : (
           <p className="rounded-xl border border-dashed border-edge p-6 text-sm text-ink-soft">
@@ -152,6 +180,7 @@ export default async function Opportunities() {
           </p>
         )}
       </section>
+      <Delays userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
       <Comparison since={new Date(now.getTime() - 90 * 86_400_000)} />
     </div>
   );

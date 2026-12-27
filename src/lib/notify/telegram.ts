@@ -3,10 +3,9 @@
  * le chat id est par utilisateur (chiffré en base).
  */
 
-export async function sendTelegram(
-  chatId: string,
-  text: string
-): Promise<{ ok: boolean; error?: string }> {
+import { fromError, fromResponse, type SendResult } from "./outcome";
+
+export async function sendTelegram(chatId: string, text: string): Promise<SendResult> {
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
   if (!botToken) {
     return { ok: false, error: "TELEGRAM_BOT_TOKEN non configuré" };
@@ -22,12 +21,8 @@ export async function sendTelegram(
         signal: AbortSignal.timeout(10_000),
       }
     );
-    if (!res.ok) {
-      const body = await res.text();
-      return { ok: false, error: `HTTP ${res.status}: ${body.slice(0, 200)}` };
-    }
-    return { ok: true };
+    return fromResponse(res.status, res.ok ? "" : await res.text(), res.headers.get("retry-after"));
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return fromError(e);
   }
 }

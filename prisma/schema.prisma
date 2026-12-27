@@ -28,6 +28,9 @@ model User {
   opportunities Opportunity[]
   opportunityAlerts Boolean @default(false) @map("opportunity_alerts")
   opportunityTelegram Boolean @default(false) @map("opportunity_telegram")
+  /// Cassures publiques confirmées sur Discord — indépendant de Telegram et du Radar
+  opportunityDiscord Boolean @default(false) @map("opportunity_discord")
+  opportunityDeliveries OpportunityDelivery[]
   id            String    @id @default(uuid())
   name          String?
   email         String?   @unique
@@ -1177,8 +1180,35 @@ model Opportunity {
   checkedAt       DateTime? @map("checked_at")
   checkedPrice    Decimal? @map("checked_price") @db.Decimal(18, 6)
   held            Boolean?
+  deliveries      OpportunityDelivery[]
   @@index([userId, detectedAt])
   @@map("opportunities")
+  @@schema("app")
+}
+
+/// Envoi d'une cassure publique confirmée à un abonné, par canal. La clé
+/// primaire réserve l'envoi AVANT la tentative : une reprise ne renvoie jamais
+/// le même message. Un PENDING qui dure = processus interrompu, issue inconnue.
+model OpportunityDelivery {
+  opportunityId String      @map("opportunity_id")
+  userId        String      @map("user_id")
+  /// "telegram" | "discord"
+  channel       String
+  /// PENDING | ACCEPTED | REFUSED | RATE_LIMITED | UNREACHABLE | UNKNOWN | UNCONFIGURED
+  status        String
+  attempts      Int         @default(0)
+  httpStatus    Int?        @map("http_status")
+  /// Confirmation du niveau à +1 min, constatée par le serveur
+  confirmedAt   DateTime    @map("confirmed_at")
+  attemptedAt   DateTime?   @map("attempted_at")
+  /// Réponse 2xx du service — pas la réception sur un téléphone
+  acceptedAt    DateTime?   @map("accepted_at")
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([opportunityId, userId, channel])
+  @@index([userId, confirmedAt])
+  @@map("opportunity_deliveries")
   @@schema("app")
 }
 

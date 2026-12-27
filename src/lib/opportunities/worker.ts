@@ -3,14 +3,15 @@ import { sseHub } from "@/lib/engine/sse-hub";
 import { getBars } from "@/lib/marketdata/bar-cache";
 import { nyDay } from "@/lib/marketdata/ny-time";
 import type { Quote, SymbolRef } from "@/lib/marketdata/types";
-import { dispatchToUser } from "@/lib/notify/dispatch";
 import { registerSignal } from "@/lib/outcomes/repository";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { symbols } from "@/lib/radar/patterns";
 import { analysisBody, knownNews, MAX_CALLS, MODEL, requestReview } from "./analysis";
+import { breakoutMessage } from "./delivery";
 import {
   CHECK_DELAY, CHECK_GRACE, checkLevel, Detector, type Detection, usable, VERSION,
 } from "./detector";
+import { breakoutSubscribers, sendBreakout } from "./notify";
 
 const root = globalThis as typeof globalThis & { __opportunityDetector?: Detector };
 const detector = root.__opportunityDetector ??= new Detector();
@@ -155,26 +156,16 @@ function scheduleCheck(id: string, d: Detection, owner: string | null) {
     if (!updated.count) return;
     refresh(owner);
     // L'alerte personnelle a déjà ses propres canaux et part sans attendre l'IA.
-    if (!owner && result?.held && d.filterPassed) await notify(d);
+    if (!owner && result?.held && d.filterPassed) await notify(id, d, now);
   }
   const run = () => void check().catch(() => console.warn("[opportunités] contrôle indisponible"));
   setTimeout(run, Math.max(0, deadline - Date.now()));
 }
 
-async function notify(d: Detection) {
-  const subscribers = await prisma.user.findMany({
-    where: { opportunityTelegram: true, email: { in: allowed(), mode: "insensitive" } },
-    select: { id: true },
-  });
+// Telegram et Discord, chacun selon sa case : l'envoi ne dépend ni de l'IA ni du Radar.
+async function notify(id: string, d: Detection, confirmedAt: number) {
+  const subscribers = await breakoutSubscribers(allowed());
   const result = checkLevel(d, detector.latest(d.symbol), Date.now());
   if (!result?.held) return;
-  const text = [
-    `À l’essai · ${d.symbol} · cassure ${d.direction > 0 ? "haussière" : "baissière"}`,
-    `Niveau encore franchi à +1 min · ${result.price.toFixed(2)} USD · FIGÉ à ${new Date(result.at).toISOString().slice(11, 19)} UTC`,
-    "Filtre local favorable · Simulation sur le sous-jacent · Voir Opportunités",
-  ].join("\n");
-  await Promise.all(subscribers.map(async ({ id }) => {
-    const result = await dispatchToUser(id, { telegram: true, discord: false }, text);
-    if (!result.telegram?.ok) console.warn("[opportunités] Telegram indisponible");
-  }));
+  await sendBreakout(id, subscribers, breakoutMessage(d, result), confirmedAt);
 }
