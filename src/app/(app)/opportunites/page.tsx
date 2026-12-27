@@ -147,7 +147,7 @@ export default async function Opportunities() {
   if (!userId) redirect("/login");
   const now = new Date();
   const pilot = pilotConfig(process.env);
-  const [user, rows, budget, daily, channels] = await Promise.all([
+  const [user, rows, budget, daily, channels, route] = await Promise.all([
     prisma.user.findUniqueOrThrow({
       where: { id: userId },
       select: { opportunityAlerts: true, opportunityPersonalAi: true, opportunityTelegram: true, opportunityDiscord: true },
@@ -159,7 +159,14 @@ export default async function Opportunities() {
     prisma.opportunityBudget.findUnique({ where: { month: now.toISOString().slice(0, 7) } }),
     prisma.opportunityDailyBudget.findUnique({ where: { day: now.toISOString().slice(0, 10) } }),
     prisma.notificationChannel.findMany({ where: { userId, enabled: true }, select: { type: true } }),
+    prisma.notificationRoute.findUnique({
+      where: { userId_category: { userId, category: "opportunities" } },
+      select: { mode: true, destination: { select: { userId: true, label: true } } },
+    }),
   ]);
+  const discordSalon = route
+    ? route.mode === "DEDICATED" && route.destination?.userId === userId ? route.destination.label : null
+    : channels.some((c) => c.type === "DISCORD") ? "Salon par défaut" : null;
   // Chacun ne lit que ses propres envois
   const deliveries = await prisma.opportunityDelivery.findMany({
     where: { userId, opportunityId: { in: rows.map((row) => row.id) } },
@@ -199,7 +206,7 @@ export default async function Opportunities() {
             values={{ personal: user.opportunityAlerts, personalAi: user.opportunityPersonalAi, telegram: user.opportunityTelegram, discord: user.opportunityDiscord }}
             configured={{
               telegram: channels.some((c) => c.type === "TELEGRAM"),
-              discord: channels.some((c) => c.type === "DISCORD"),
+              discordSalon, discordOff: route?.mode === "OFF",
             }}
             saveAction={preferences}
           />

@@ -105,7 +105,8 @@ export async function runPlanUpkeep(now = Date.now()): Promise<void> {
           void dispatchToUser(
             plan.userId,
             { telegram: true, discord: true },
-            `ALERT DESK — Plan ${label} : date limite atteinte, sortir ou rouler (échéance dans ${left} j)`
+            `ALERT DESK — Plan ${label} : date limite atteinte, sortir ou rouler (échéance dans ${left} j)`,
+            "alerts"
           ).catch((e) => console.error(`[plans] notification ${plan.id}:`, e));
         }
       }

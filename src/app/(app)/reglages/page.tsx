@@ -14,6 +14,8 @@ import { TradingPanel } from "@/components/settings/TradingPanel";
 import { HealthPanel } from "@/components/settings/HealthPanel";
 import { getHealthSnapshot } from "@/lib/ops/health";
 import { getIdeasProviders } from "@/lib/ideas/provider-status";
+import { getDiscordSettings } from "@/lib/notify/destinations";
+import { DiscordRoutingPanel } from "@/components/settings/DiscordRoutingPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -95,12 +97,13 @@ async function NotifsTab({ userId }: { userId: string }) {
     },
     discord: { configured: dbChannels.some((c) => c.type === "DISCORD") },
   };
-  const [user, ideas] = await Promise.all([
+  const [user, ideas, discord] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: { morningBrief: true, aiIdeas: true },
     }),
     getIdeasProviders(),
+    getDiscordSettings(userId),
   ]);
   return (
     <NotificationsPanel
@@ -113,7 +116,9 @@ async function NotifsTab({ userId }: { userId: string }) {
         solicited,
         title,
       }))}
-    />
+    >
+      <DiscordRoutingPanel settings={discord} />
+    </NotificationsPanel>
   );
 }
 

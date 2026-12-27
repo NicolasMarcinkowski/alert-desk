@@ -16,7 +16,7 @@ export function Preferences({
   saveAction,
 }: {
   values: { personal: boolean; personalAi: boolean; telegram: boolean; discord: boolean };
-  configured: { telegram: boolean; discord: boolean };
+  configured: { telegram: boolean; discordSalon: string | null; discordOff: boolean };
   saveAction: (data: FormData) => Promise<void>;
 }) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -36,14 +36,6 @@ export function Preferences({
       setFeedback({ kind: "error", text: "Enregistrement non confirmé. Vérifie ta connexion et réessaie." });
     }
   }
-
-  const missing = (channel: "telegram" | "discord") =>
-    !configured[channel] && (
-      <span className="mt-1 block text-xs text-warn">
-        {channel === "telegram" ? "Telegram" : "Discord"}
-        {" n’est pas configuré dans Réglages : la case s’enregistre, mais rien ne part."}
-      </span>
-    );
 
   return (
     <form action={saveAction} onSubmit={submit} onChange={() => setFeedback(null)} className="mt-4 space-y-3">
@@ -70,14 +62,20 @@ export function Preferences({
         <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="telegram" defaultChecked={values.telegram} />
         <span>
           Recevoir sur Telegram les cassures automatiques retenues par le filtre local et encore valables après une minute, indépendamment de l’IA.
-          {missing("telegram")}
+          {!configured.telegram && <span className="mt-1 block text-xs text-warn">
+            Configure Telegram dans Réglages pour recevoir ces messages.
+          </span>}
         </span>
       </label>
       <label className="flex items-start gap-2">
         <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="discord" defaultChecked={values.discord} />
         <span>
-          Recevoir ces mêmes cassures sur Discord, dans le salon déjà configuré. Indépendant de Telegram et de l’abonnement au Radar.
-          {missing("discord")}
+          Recevoir ces mêmes cassures sur Discord, indépendamment de Telegram et du Radar.
+          {configured.discordSalon
+            ? <span className="mt-1 block break-words text-xs text-ink-soft">Destination · {configured.discordSalon}</span>
+            : <span className="mt-1 block text-xs text-warn">{configured.discordOff
+              ? "La catégorie Opportunités est désactivée sur Discord. Réactive-la dans Réglages pour recevoir ces messages."
+              : "Configure un salon Discord pour les Opportunités dans Réglages."}</span>}
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-4">

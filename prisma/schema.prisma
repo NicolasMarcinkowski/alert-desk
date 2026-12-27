@@ -57,6 +57,8 @@ model User {
   alertRules           AlertRule[]
   tradePlans           TradePlan[]
   notificationChannels NotificationChannel[]
+  notificationDestinations NotificationDestination[]
+  notificationRoutes NotificationRoute[]
 
   @@map("users")
   @@schema("app")
@@ -518,11 +520,58 @@ model NotificationChannel {
   /// JSON chiffré : {chatId} (Telegram) ou {webhookUrl} (Discord)
   configEncrypted String                  @map("config_encrypted")
   enabled         Boolean                 @default(true)
+  /// Dernier essai déclenché à la main depuis les Réglages
+  lastTestAt      DateTime?               @map("last_test_at")
+  lastTestOk      Boolean?                @map("last_test_ok")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  /// Un canal par type : c'est la destination PAR DÉFAUT (le salon Discord
+  /// d'avant le lot « plusieurs salons »). Les salons supplémentaires sont
+  /// dans notification_destinations.
   @@unique([userId, type])
   @@map("notification_channels")
+  @@schema("app")
+}
+
+/// Salon Discord supplémentaire d'un utilisateur. Le salon par défaut reste
+/// dans notification_channels, inchangé.
+model NotificationDestination {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  label           String
+  /// JSON chiffré : {webhookUrl}
+  configEncrypted String    @map("config_encrypted")
+  lastTestAt      DateTime? @map("last_test_at")
+  lastTestOk      Boolean?  @map("last_test_ok")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  user   User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  routes NotificationRoute[]
+
+  @@unique([userId, label])
+  @@map("notification_destinations")
+  @@schema("app")
+}
+
+/// Destination Discord d'une catégorie de messages pour un utilisateur.
+/// SANS LIGNE : salon par défaut, c'est-à-dire le comportement d'avant.
+model NotificationRoute {
+  userId         String    @map("user_id")
+  /// radar | opportunities | ideas | signals | alerts | brief (lib/notify/routing.ts)
+  category       String
+  /// DEDICATED (destinationId requis) | OFF
+  mode           String
+  destinationId  String?   @map("destination_id")
+  /// Catégorie privée dirigée vers un salon dédié : choix confirmé à cette date
+  acknowledgedAt DateTime? @map("acknowledged_at")
+
+  user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Restrict : un salon encore utilisé ne se supprime pas, aucun message ne change de salon en silence
+  destination NotificationDestination? @relation(fields: [destinationId], references: [id], onDelete: Restrict)
+
+  @@id([userId, category])
+  @@map("notification_routes")
   @@schema("app")
 }
 
