@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { ActionStatus, SaveButton, type Feedback } from "@/components/ui/SaveButton";
 
 /**
- * Préférences personnelles des Opportunités : trois cases indépendantes,
+ * Préférences personnelles des Opportunités : quatre cases indépendantes,
  * désactivées par défaut. Une case de canal reste cochable sans canal
  * configuré (elle s'enregistre, rien ne part) : la désactiver l'effacerait
  * du formulaire et décocherait la préférence en silence.
@@ -15,7 +15,7 @@ export function Preferences({
   configured,
   saveAction,
 }: {
-  values: { personal: boolean; telegram: boolean; discord: boolean };
+  values: { personal: boolean; telegram: boolean; discord: boolean; advice: boolean };
   configured: { telegram: boolean; discord: boolean };
   saveAction: (data: FormData) => Promise<void>;
 }) {
@@ -64,6 +64,13 @@ export function Preferences({
         <span>
           Recevoir ces mêmes cassures sur Discord, dans le salon déjà configuré. Indépendant de Telegram et de l’abonnement au Radar.
           {missing("discord")}
+        </span>
+      </label>
+      <label className="flex items-start gap-2">
+        <input className="mt-1 size-4 shrink-0 accent-accent" type="checkbox" name="advice" defaultChecked={values.advice} />
+        <span>
+          Recevoir aussi, en second message Discord, l’avis IA d’une cassure notifiée quand il est arrivé à temps.
+          Suppose la case Discord ci-dessus ; ne remplace ni ne retarde jamais l’alerte. Sans effet tant que l’IA reste en suivi local.
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-4">

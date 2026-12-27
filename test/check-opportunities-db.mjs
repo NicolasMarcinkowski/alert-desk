@@ -24,7 +24,7 @@ try {
   }
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1",
-    OPPORTUNITIES_NEWS_COMPARISON: "1", OPPORTUNITIES_OPENAI_KEY: "test", ALLOWED_EMAILS: "owner@example.invalid,other@example.invalid",
+    OPPORTUNITIES_AI_MODE: "experience", OPPORTUNITIES_OPENAI_KEY: "test", ALLOWED_EMAILS: "owner@example.invalid,other@example.invalid",
     TELEGRAM_BOT_TOKEN: "test", APP_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
   });
   const calls = [];
@@ -101,29 +101,34 @@ try {
   assert.equal(await db.opportunity.count({ where: { userId: "owner" } }), 1);
   assert.equal(await db.opportunity.count({ where: { userId: "other" } }), 0);
   await until(() => events.length === 8);
-  assert.equal(calls.length, 3);
-  assert.equal(calls.filter(({body}) => body.input.includes("Fait déjà public")).length, 2);
+  // Fiche commune et fiche privée nées de la même transaction : même requête, UN seul appel partagé, plus le témoin
+  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(({body}) => body.input.includes("Fait déjà public")).length, 1);
   assert.equal(calls.filter(({body}) => JSON.parse(body.input).news.length === 0).length, 1);
   const saved = await db.opportunity.findFirst({ where: { userId: null } });
   assert.equal(saved.analysis.verdict, "WATCH");
   assert.equal(saved.analysis.withoutNews.verdict, "DISCARD");
   assert.equal(saved.analysis.newsUsed, 1);
-  assert.equal((await db.opportunityBudget.findFirst()).calls, 3);
+  assert.deepEqual((await db.opportunityBudget.findMany({ orderBy: { month: "asc" } })).map((b) => [b.month, b.calls]), [["2026-07", 2], ["2026-07-08", 2]]);
+  assert.equal((await db.opportunity.findFirst({ where: { userId: "owner" } })).analysis.verdict, "WATCH");
   assert.ok(calls.every(({ body }) => !/102\.426|owner|other/.test(body.input)));
   assert.equal(events.filter((id) => id === "other").length, 3);
   assert.equal(events.filter((id) => id === "owner").length, 5);
   assert.equal(checks.length, 2);
   trade(t + 60000, "NVDA", 104);
   checks.forEach((fn) => fn());
-  await until(() => calls.length >= 4);
-  assert.equal(calls[3].body.chat_id, "owner");
+  await until(() => calls.length >= 3);
+  assert.equal(calls[2].body.chat_id, "owner");
   assert.equal(await db.opportunity.count({ where: { held: true } }), 2);
   await db.opportunityBudget.updateMany({ data: { calls: 5000 } });
   // Un deuxième titre avec une horloge d'ouverture distincte du contrôle.
   trade(t + 60001, "AMD", 102);
   trade(t + 60002, "AMD", 103);
-  await until(async () => await db.opportunity.count({ where: { analysisState: "LIMIT" } }) === 1);
-  assert.equal(calls.length, 4);
+  // Filtre incomplet (pas de clôture d'AMD à 10:00) : plus d'avis demandé hors événement admissible.
+  // La saturation des plafonds est éprouvée dans test/check-opportunities-advice-db.mjs.
+  await until(async () => await db.opportunity.count({ where: { symbol: "AMD", analysisState: "SKIPPED" } }) === 1);
+  assert.equal((await db.opportunity.findFirst({ where: { symbol: "AMD" } })).filterPassed, null);
+  assert.equal(calls.length, 3);
   delete process.env.OPPORTUNITIES_OPENAI_KEY;
   await db.radarScan.create({ data: {
     symbol: "TSLA", updated: new Date(t),
@@ -135,7 +140,7 @@ try {
     const row = await db.opportunity.findFirst({ where: { symbol: "TSLA", analysisState: "OFF" } });
     return row?.analysis?.news?.[0]?.headline === "Titre sans IA";
   });
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 3);
   const bars = Array.from({ length: 12 }, (_, i) => ({
     t: t - 1000 + (i + 1) * 300000, o: 100, h: 102, l: 99, c: 101, v: 500,
   }));

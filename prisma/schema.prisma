@@ -30,6 +30,8 @@ model User {
   opportunityTelegram Boolean @default(false) @map("opportunity_telegram")
   /// Cassures publiques confirmées sur Discord — indépendant de Telegram et du Radar
   opportunityDiscord Boolean @default(false) @map("opportunity_discord")
+  /// Second message Discord portant l'avis IA d'une cassure notifiée — préférence distincte, désactivée par défaut
+  opportunityAdviceDiscord Boolean @default(false) @map("opportunity_advice_discord")
   opportunityDeliveries OpportunityDelivery[]
   id            String    @id @default(uuid())
   name          String?
@@ -1241,7 +1243,7 @@ model Opportunity {
 model OpportunityDelivery {
   opportunityId String      @map("opportunity_id")
   userId        String      @map("user_id")
-  /// "telegram" | "discord"
+  /// "telegram" | "discord" | "discord-advice" (second message : l'avis IA)
   channel       String
   /// PENDING | ACCEPTED | REFUSED | RATE_LIMITED | UNREACHABLE | UNKNOWN | UNCONFIGURED
   status        String
@@ -1261,6 +1263,8 @@ model OpportunityDelivery {
   @@schema("app")
 }
 
+/// Compteur atomique des appels d'avis IA par période UTC : la clé est un mois
+/// (yyyy-mm) ou, depuis le pilote, un jour (yyyy-mm-dd).
 model OpportunityBudget {
   month String @id
   calls Int

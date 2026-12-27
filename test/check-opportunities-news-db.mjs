@@ -23,7 +23,7 @@ try {
   for (const dir of readdirSync("prisma/migrations").filter((d) => /^\d/.test(d)).sort()) {
     await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
   }
-  for (const key of ["OPPORTUNITIES_OPENAI_KEY", "OPPORTUNITIES_NEWS_COMPARISON", "RADAR_OPENAI_KEY", "FINNHUB_API_KEY"]) delete process.env[key];
+  for (const key of ["OPPORTUNITIES_OPENAI_KEY", "OPPORTUNITIES_AI_MODE", "RADAR_OPENAI_KEY", "FINNHUB_API_KEY"]) delete process.env[key];
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test",
     ALLOWED_EMAILS: "owner@example.invalid", APP_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -47,7 +47,7 @@ try {
   const { VERSION } = await import("../src/lib/opportunities/detector.ts");
   const { storedNews, storedNewsStatus } = await import("../src/lib/opportunities/news.ts");
   const { loadAlertRules, evaluateQuote } = await import("../src/lib/engine/alert-evaluator.ts");
-  assert.equal(VERSION, 2, "la consigne reçoit désormais les extraits : nouvelle version, les fiches v1 restent à part");
+  assert.equal(VERSION, 3, "consigne : extraits (v2) puis données manquantes (v3) ; les fiches précédentes restent à part");
 
   await db.user.create({ data: { id: "owner", email: "owner@example.invalid", opportunityAlerts: true } });
   // Seuil PRIVÉ sur GOOGL, sans cassure publique
@@ -143,7 +143,7 @@ try {
   // ── 6. Événement PRIVÉ (alerte personnelle), avec une clé et l'expérience activée pour l'essai :
   //       la fiche privée reçoit la même photo, UN seul avis (pas de témoin), et son seuil ne part pas au modèle
   process.env.OPPORTUNITIES_OPENAI_KEY = "test";
-  process.env.OPPORTUNITIES_NEWS_COMPARISON = "1";
+  process.env.OPPORTUNITIES_AI_MODE = "experience";
   await scan("GOOGL", T + 2700 - min, { newsOk: true, news: [{ headline: "Annonce publique", time: T - 10 * min, summary: "Fait déjà public", source: "Test" }] });
   evaluateQuote(trade(T + 2700, "GOOGL", 102));
   await until(async () => (await db.opportunity.findFirst({ where: { userId: "owner" } }))?.analysisState === "DONE", "fiche privée");
@@ -156,11 +156,11 @@ try {
   assert.equal(await db.opportunity.count({ where: { userId: null, symbol: "GOOGL" } }), 0, "aucune fiche commune pour cette alerte");
 
   // ── 7. Cassure publique avec clé : sans activation, un seul avis ; l'expérience n'ajoute son témoin que si elle est activée
-  delete process.env.OPPORTUNITIES_NEWS_COMPARISON;
+  process.env.OPPORTUNITIES_AI_MODE = "avis";
   await scan("META", T + 3000 - min, { newsOk: true, news: [{ headline: "Annonce publique", time: T - 10 * min }] });
   row = await breakout("META", T + 3000);
   assert.deepEqual([row.analysisState, row.analysis.newsUsed, "withoutNews" in row.analysis, calls.length], ["DONE", 1, false, 2]);
-  assert.equal((await db.opportunityBudget.findFirst()).calls, 2, "un appel réservé par avis");
+  assert.deepEqual((await db.opportunityBudget.findMany({ orderBy: { month: "asc" } })).map((b) => b.calls), [2, 2], "un appel réservé par avis, au mois et au jour");
   assert.equal(storedNewsStatus(row.analysis), "ok");
   console.log("OK · sans clé (aucun appel), nouvelle antidatée, doublon, lien invalide, cache remplacé, source indisponible, données trop anciennes, aucune actualité, événement privé, expérience désactivée par défaut");
 } finally {

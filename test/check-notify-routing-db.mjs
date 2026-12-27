@@ -34,8 +34,10 @@ try {
   // ── 1. Une base d'AVANT ce lot : un utilisateur, ses deux canaux chiffrés, une alerte
   const migrations = readdirSync("prisma/migrations").filter((d) => /^\d/.test(d)).sort();
   const LAST = "20261227110000_discord_destinations";
-  assert.equal(migrations.at(-1), LAST, "ce test suppose que la migration des salons est la dernière");
-  for (const dir of migrations.slice(0, -1)) await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
+  const at = migrations.indexOf(LAST);
+  assert.ok(at > 0, "migration des salons introuvable");
+  // Base telle qu'avant ce lot : toutes les migrations antérieures, puis des données, puis celle des salons et les suivantes
+  for (const dir of migrations.slice(0, at)) await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
   await test.query(`INSERT INTO app.users (id, email) VALUES ('old', 'old@example.invalid')`);
   await test.query(`INSERT INTO app.notification_channels (id, user_id, type, config_encrypted) VALUES ('c1', 'old', 'DISCORD', $1), ('c2', 'old', 'TELEGRAM', $2)`,
     [seal(JSON.stringify({ webhookUrl: OLD })), seal(JSON.stringify({ chatId: "old" }))]);
@@ -43,7 +45,7 @@ try {
   const before = (await test.query(`SELECT id, user_id, type, config_encrypted, enabled FROM app.notification_channels ORDER BY id`)).rows;
 
   // ── 2. La migration : rien de l'existant ne change, la contrainte « un canal par type » demeure
-  await test.query(readFileSync(`prisma/migrations/${LAST}/migration.sql`, "utf8"));
+  for (const dir of migrations.slice(at)) await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
   assert.deepEqual((await test.query(`SELECT id, user_id, type, config_encrypted, enabled FROM app.notification_channels ORDER BY id`)).rows, before, "configurations chiffrées intactes");
   await assert.rejects(test.query(`INSERT INTO app.notification_channels (id, user_id, type, config_encrypted) VALUES ('c3', 'old', 'DISCORD', 'x')`), /notification_channels_user_id_type_key/);
   assert.deepEqual((await test.query(`SELECT count(*)::int AS n FROM app.notification_routes`)).rows, [{ n: 0 }], "aucune destination inventée par la migration");

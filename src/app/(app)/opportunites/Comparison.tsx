@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db/client";
 import { EXECUTION_VERSION } from "@/lib/outcomes/types";
 import { VERSION } from "@/lib/opportunities/detector";
+import { aiSettings } from "@/lib/opportunities/advice";
 import { compare, compareNews } from "@/lib/opportunities/comparison";
 import { SectionTitle } from "@/components/ui/SectionTitle";
 
@@ -30,8 +31,7 @@ export async function Comparison({ since }: { since: Date }) {
   });
   const groups = compare(samples);
   const paired = compareNews(samples);
-  const active = Boolean(process.env.OPPORTUNITIES_OPENAI_KEY) &&
-    process.env.OPPORTUNITIES_NEWS_COMPARISON === "1";
+  const active = aiSettings(process.env).mode === "experience";
   return (
     <section>
       <SectionTitle n="02" title="Résultats simulés à 1 h · 90 jours"

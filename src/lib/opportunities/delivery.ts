@@ -66,6 +66,26 @@ export function breakoutMessage(
   ].join("\n");
 }
 
+const VERDICTS = { WATCH: "à surveiller", WAIT: "attendre", DISCARD: "écartée" } as const;
+
+/**
+ * Second message, facultatif : l'avis du modèle sur une cassure publique déjà
+ * notifiée. Il ne porte que des phrases du modèle déjà contrôlées (ni lien, ni
+ * mention) et rappelle ce qu'il est : un avis non vérifié, pas une recommandation.
+ */
+export function adviceMessage(
+  d: Pick<Detection, "symbol">,
+  review: { verdict: keyof typeof VERDICTS; reason: string; risk: string; missing?: string }
+): string {
+  return [
+    `À l’essai · ${d.symbol} · avis IA : ${VERDICTS[review.verdict]}`,
+    review.reason,
+    `Contre : ${review.risk}`,
+    ...(review.missing ? [`Manque : ${review.missing}`] : []),
+    "Avis d’un modèle, non vérifié · pas une recommandation",
+  ].join("\n");
+}
+
 /** Une attente plus longue ferait arriver le message trop tard pour servir. */
 export const MAX_RETRY_WAIT_MS = 5_000;
 const DEFAULT_RETRY_WAIT_MS = 1_000;

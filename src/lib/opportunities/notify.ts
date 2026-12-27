@@ -30,6 +30,8 @@ export interface Subscriber {
   id: string;
   opportunityTelegram: boolean;
   opportunityDiscord: boolean;
+  /** Veut aussi l'avis IA en second message Discord (suppose la case Discord) */
+  opportunityAdviceDiscord?: boolean;
 }
 
 /** Abonnés aux cassures publiques, sur l'un ou l'autre canal, parmi les comptes encore autorisés. */
@@ -39,7 +41,7 @@ export function breakoutSubscribers(allowedEmails: string[]): Promise<Subscriber
       OR: [{ opportunityTelegram: true }, { opportunityDiscord: true }],
       email: { in: allowedEmails, mode: "insensitive" },
     },
-    select: { id: true, opportunityTelegram: true, opportunityDiscord: true },
+    select: { id: true, opportunityTelegram: true, opportunityDiscord: true, opportunityAdviceDiscord: true },
   });
 }
 
@@ -54,7 +56,7 @@ async function discordOff(userId: string): Promise<boolean> {
 async function deliver(
   opportunityId: string,
   userId: string,
-  channel: Channel,
+  channel: Channel | "discord-advice",
   target: string | null,
   text: string,
   confirmedAt: number
@@ -77,7 +79,7 @@ async function deliver(
   let attempts = 0;
   for (;;) {
     attempts++;
-    const result = await SEND[channel](target, text);
+    const result = await SEND[channel === "telegram" ? "telegram" : "discord"](target, text);
     const next = afterAttempt(result, attempts);
     if ("retryInMs" in next) {
       await new Promise((r) => setTimeout(r, next.retryInMs));
@@ -135,6 +137,36 @@ export async function sendBreakout(
   // Un canal non configuré est un choix visible à l'écran, pas un incident à journaliser
   const missed = statuses.filter((s) => s !== null && s !== "ACCEPTED" && s !== "UNCONFIGURED").length;
   if (missed) console.warn(`[opportunités] ${missed} envoi(s) non accepté(s)`);
+}
+
+/**
+ * Second message Discord : l'avis IA d'une cassure publique qui vient d'être
+ * notifiée, aux seuls abonnés Discord qui ont AUSSI coché cette préférence.
+ * Même réservation que le premier message (canal « discord-advice ») : jamais
+ * deux fois, jamais pour une fiche privée, jamais ailleurs que le salon choisi.
+ */
+export async function sendAdvice(
+  opportunityId: string,
+  subscribers: readonly Subscriber[],
+  text: string,
+  confirmedAt: number
+): Promise<void> {
+  const row = await prisma.opportunity.findUnique({
+    where: { id: opportunityId },
+    select: { userId: true },
+  });
+  if (!row || row.userId !== null) return;
+  await Promise.allSettled(
+    subscribers
+      .filter((sub) => sub.opportunityDiscord && sub.opportunityAdviceDiscord)
+      .map(async (sub) => {
+        if (await discordOff(sub.id)) return;
+        const config = (await userChannels(sub.id, "opportunities")).discord;
+        // Sans salon utilisable, aucun second message n'est réservé : le premier dit déjà pourquoi
+        if (!config || !("target" in config)) return;
+        await deliver(opportunityId, sub.id, "discord-advice", config.target, text, confirmedAt);
+      })
+  );
 }
 
 /** Délais de MES envois sur la période : chacun ne lit que les siens. */

@@ -9,11 +9,13 @@ import { prisma } from "@/lib/db/client";
 import { symbols } from "@/lib/radar/patterns";
 import { coverage, enabled } from "@/lib/opportunities/worker";
 import { CHECK_DELAY, CHECK_GRACE, type Detection } from "@/lib/opportunities/detector";
-import { MAX_CALLS, MODEL, parseReview } from "@/lib/opportunities/analysis";
+import { aiSettings, MODE_LABELS, STATE_LABELS as ADVICE_LABELS } from "@/lib/opportunities/advice";
+import { MODEL, parseReview } from "@/lib/opportunities/analysis";
 import { STATUS_LABELS, type DeliveryStatus } from "@/lib/opportunities/delivery";
 import { NEWS_STATUS_LABELS, storedNews, storedNewsStatus } from "@/lib/opportunities/news";
 import { Comparison } from "./Comparison";
 import { Delays } from "./Delays";
+import { Pilot } from "./Pilot";
 import { Preferences } from "./Preferences";
 import { Refresh } from "./Refresh";
 
@@ -35,6 +37,7 @@ async function preferences(form: FormData) {
       opportunityAlerts: form.has("personal"),
       opportunityTelegram: form.has("telegram"),
       opportunityDiscord: form.has("discord"),
+      opportunityAdviceDiscord: form.has("advice"),
     },
   });
   revalidatePath("/opportunites");
@@ -56,11 +59,11 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
   const ai = parseReview(row.analysis);
   const news = storedNews(row.analysis);
   const newsStatus = storedNewsStatus(row.analysis);
-  const info = row.analysis as { newsUsed?: number; observedAt?: string; withoutNews?: unknown } | null;
+  const info = row.analysis as { newsUsed?: number; observedAt?: string; withoutNews?: unknown; lateMs?: number } | null;
   const control = parseReview(info?.withoutNews);
   const review = ai ? { WATCH: "À surveiller", WAIT: "Attendre", DISCARD: "Écartée" }[ai.verdict] :
-    row.analysisState === "OFF" ? "Désactivée" : row.analysisState === "LIMIT" ? "Quota atteint" :
-    row.analysisState === "PENDING" && age < 20_000 ? "En cours…" : "Indisponible";
+    row.analysisState === "PENDING" ? (age < 20_000 ? "En cours…" : "Indisponible") :
+    ADVICE_LABELS[row.analysisState as keyof typeof ADVICE_LABELS] ?? "Indisponible";
   const checking = !row.checkedAt && age < CHECK_DELAY + CHECK_GRACE;
   return (
     <article className="space-y-3 rounded-xl border border-edge bg-surface p-4 text-sm">
@@ -123,11 +126,15 @@ function EventCard({ row, now, deliveries }: { row: Opportunity; now: number; de
       <p className="font-medium">IA à l’essai · {review}
         {ai && row.analyzedAt && <span className="ml-2 text-xs text-ink-soft">+{((row.analyzedAt.getTime() - row.detectedAt.getTime()) / 1000).toFixed(1)} s</span>}
       </p>
+      {typeof info?.lateMs === "number" && <p className="text-xs text-ink-soft">
+        Une réponse est arrivée après le délai (+{(info.lateMs / 1000).toFixed(1)} s) : non retenue.
+      </p>}
       {control && <p className="text-xs text-ink-soft">
         Avis sans actualités · {{ WATCH: "À surveiller", WAIT: "Attendre", DISCARD: "Écartée" }[control.verdict]}
       </p>}
       {ai && <div className="space-y-1 break-words leading-relaxed text-ink-soft">
         <p>{ai.reason}</p><p><span className="text-warn">Risque · </span>{ai.risk}</p>
+        {ai.missing && <p><span className="text-ink-mute">Manque · </span>{ai.missing}</p>}
       </div>}
     </article>
   );
@@ -137,16 +144,18 @@ export default async function Opportunities() {
   const userId = (await auth())?.user.id;
   if (!userId) redirect("/login");
   const now = new Date();
-  const [user, rows, budget, channels] = await Promise.all([
+  const settings = aiSettings(process.env);
+  const periods = { month: now.toISOString().slice(0, 7), day: now.toISOString().slice(0, 10) };
+  const [user, rows, budgets, channels] = await Promise.all([
     prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { opportunityAlerts: true, opportunityTelegram: true, opportunityDiscord: true },
+      select: { opportunityAlerts: true, opportunityTelegram: true, opportunityDiscord: true, opportunityAdviceDiscord: true },
     }),
     prisma.opportunity.findMany({
       where: { OR: [{ userId: null }, { userId }] },
       orderBy: { detectedAt: "desc" }, take: 30,
     }),
-    prisma.opportunityBudget.findUnique({ where: { month: now.toISOString().slice(0, 7) } }),
+    prisma.opportunityBudget.findMany({ where: { month: { in: [periods.month, periods.day] } } }),
     prisma.notificationChannel.findMany({ where: { userId, enabled: true }, select: { type: true } }),
   ]);
   // Chacun ne lit que ses propres envois
@@ -154,6 +163,7 @@ export default async function Opportunities() {
     where: { userId, opportunityId: { in: rows.map((row) => row.id) } },
     orderBy: { channel: "asc" },
   });
+  const used = (period: string) => budgets.find((b) => b.month === period)?.calls ?? 0;
   const active = enabled() && Boolean(process.env.FINNHUB_API_KEY);
   const live = coverage(now.getTime());
   return (
@@ -174,8 +184,11 @@ export default async function Opportunities() {
             {!enabled() ? "Détection désactivée" : !active ? "Finnhub non configuré" :
               `Finnhub · ${live.length}/${symbols.length} titres reçus depuis moins de 5 s`}
           </span>
-          <span className="text-ink-soft">{process.env.OPPORTUNITIES_OPENAI_KEY ?
-            `${MODEL} · ${budget?.calls ?? 0}/${MAX_CALLS} appels ce mois UTC` : "IA désactivée · analyse locale"}</span>
+          <span className="text-ink-soft">
+            {"IA · "}{MODE_LABELS[settings.mode]}
+            {settings.mode !== "local" && ` · ${MODEL} · ${used(periods.day)}/${settings.dailyMax} aujourd’hui · ${used(periods.month)}/${settings.monthlyMax} ce mois (UTC)`}
+            {settings.note && ` · ${settings.note}`}
+          </span>
         </div>
         <details className="rounded-xl border border-edge bg-surface p-4 text-sm">
           <summary className="cursor-pointer font-medium">Titres, alertes personnelles et notifications</summary>
@@ -185,7 +198,10 @@ export default async function Opportunities() {
             Après un démarrage tardif, les cassures attendent la prochaine ouverture complète.
           </p>
           <Preferences
-            values={{ personal: user.opportunityAlerts, telegram: user.opportunityTelegram, discord: user.opportunityDiscord }}
+            values={{
+              personal: user.opportunityAlerts, telegram: user.opportunityTelegram,
+              discord: user.opportunityDiscord, advice: user.opportunityAdviceDiscord,
+            }}
             configured={{
               telegram: channels.some((c) => c.type === "TELEGRAM"),
               discord: channels.some((c) => c.type === "DISCORD"),
@@ -215,6 +231,7 @@ export default async function Opportunities() {
       </section>
       <Comparison since={new Date(now.getTime() - 90 * 86_400_000)} />
       <Delays userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
+      <Pilot userId={userId} since={new Date(now.getTime() - 90 * 86_400_000)} />
     </div>
   );
 }
