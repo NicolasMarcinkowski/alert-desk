@@ -1,5 +1,7 @@
 # Protocole · l'IA et les actualités apportent-elles quelque chose aux Opportunités ?
 
+La v2 Codex remplace la v1 API du commit 4cce24f avant activation. Les fiches v3 restent exploratoires.
+
 **Gelé le 27 décembre 2026, avant toute lecture de résultat.** Aucune observation des versions concernées n'existait alors : le pilote d'avis IA venait d'être écrit et restait désactivé. Ce document fixe d'avance les questions, l'échantillon, les mesures et les critères de décision. Le code qui l'applique est `src/lib/opportunities/protocol.ts` (fonctions pures, `PROTOCOL` figé) ; ses calculs sont vérifiés à la main dans `test/checks/check-opportunity-protocol.ts`.
 
 Le protocole ne change pas après lecture des données. Toute retouche (questions, seuils, versions, échantillon) crée un **nouveau protocole**, avec une nouvelle clé, jugé depuis zéro sur un nouvel échantillon prospectif. Un résultat, quel qu'il soit, ne modifie jamais automatiquement un score, une règle ou un statut de recommandation (invariant 9) : il s'affiche, c'est tout.
@@ -16,10 +18,10 @@ Les deux questions ne se mélangent pas : Q1 juge l'avis tel qu'il est déployé
 
 | Élément | Valeur |
 |---|---|
-| Clé du protocole | `opportunites-ia-v1` |
-| Détecteur, filtre et consigne (`VERSION` de `detector.ts`) | 3 |
+| Clé du protocole | `opportunites-codex-v2` |
+| Détecteur, filtre et consigne (`VERSION` de `detector.ts`) | 4 |
 | Modèle de mesure (`EXECUTION_VERSION`) | 1 |
-| Modèle d'IA | `gpt-6-luna`, `reasoning: none`, sortie structurée |
+| Modèle d'IA | `gpt-5.4-mini` sur abonnement Codex, `effort: low`, sortie structurée |
 | Source, origine, horizon | `OPPORTUNITY`, `LIVE`, `1h` |
 | Coûts de transaction | 10 points de base aller-retour (ceux du moteur commun) |
 
@@ -39,7 +41,7 @@ Un contrôle numérique échoue si `VERSION` change sans nouveau protocole.
 - **Q2.** Pour chaque paire valide, l'écart vaut (avec actualités − sans actualités), chaque côté valant r s'il retient le signal et 0 s'il s'abstient.
 - **Valide** signifie : issue résolue, avis conforme reçu **strictement avant l'entrée** (et, pour Q2, avis témoin conforme lui aussi reçu avant l'entrée).
 - **Jamais comptés comme une perte ou une abstention**, et rapportés à part : panne du fournisseur, délai dépassé (et réponses tardives), plafond atteint, avis reçu après l'entrée, avis non demandé, donnée de prix absente (issue non résolue). Leur part donne la **couverture** : événements valides / événements inclus dont l'issue est connue.
-- **Rapportés aussi :** nombre de séances distinctes, concentration par titre (part du titre le plus fréquent), désaccords entre les deux avis (Q2), coût (appels × 0,065 cent au plus), taux de réussite parmi les décisions retenues **avec son dénominateur** — jamais présenté comme la mesure principale.
+- **Rapportés aussi :** nombre de séances distinctes, concentration par titre (part du titre le plus fréquent), désaccords entre les deux avis (Q2), nombre d’appels Codex (quota partagé), taux de réussite parmi les décisions retenues **avec son dénominateur** — jamais présenté comme la mesure principale.
 - **Incertitude par séance.** Intervalle de confiance à 95 % de l'écart moyen, avec un écart-type robuste regroupé par séance de New York (correction G/(G−1), loi de Student à G−1 degrés de liberté) : des cassures du même jour ne sont pas des observations indépendantes.
 
 ## Décision, fixée d'avance

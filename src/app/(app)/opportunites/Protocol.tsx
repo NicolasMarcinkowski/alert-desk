@@ -105,7 +105,7 @@ export async function Protocol({ exploratorySince }: { exploratorySince: Date })
             <Row label="Écart [IC 95 % par séance]">{interval(q2.difference)}</Row>
             <Row label="Réussite · avec">{rate(q2.withNewsHit)}</Row>
             <Row label="Réussite · sans">{rate(q2.withoutNewsHit)}</Row>
-            <Row label="Coût des paires">{q2.calls} appels · {q2.costUsd.toLocaleString("fr-FR", { maximumFractionDigits: 4 })} $ au plus</Row>
+            <Row label="Paires sur abonnement">{q2.calls} appels Codex</Row>
           </dl>
           <p className="mt-3 text-xs text-ink-soft">Exclus : {excluded(q2.excluded, pairLabels)}.</p>
         </article>

@@ -125,3 +125,7 @@ le Laboratoire sous les clés `idee_ia_claude` et `idee_ia_codex`.
 docker compose -f docker-compose.prod.yaml -f infra/ai-runner/compose.yaml stop ai-runner
 mv ai-runner.env ai-runner.env.disabled
 ```
+
+## Avis Opportunités sur le même abonnement Codex
+
+Le mode loop sert aussi les avis immédiats si Codex figure dans AI_PROVIDERS et si OPPORTUNITIES_RUNNER_TOKEN est défini dans le .env de Compose. Garder le port 8787 interne au réseau Docker. Utiliser un secret distinct des jetons des idées et de toute clé API. La connexion Codex doit être de type chatgpt dans auth.json. Les avis utilisent gpt-5.4-mini avec effort low indépendamment du modèle des idées. Deux appels simultanés au maximum, sans file ni reprise. Une indisponibilité laisse la fiche sans avis. Voir [le pilote](../../docs/opportunites.md) pour les modes et plafonds.

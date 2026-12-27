@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { checkLevel, Detector, usable } from "../../src/lib/opportunities/detector.ts";
-import { analysisBody, prepareReview, MAX_BYTES, MAX_CALLS, OUTPUT_TOKENS, parseReview } from "../../src/lib/opportunities/analysis.ts";
+import { analysisBody, prepareReview, MAX_BYTES, parseReview } from "../../src/lib/opportunities/analysis.ts";
 import { NEWS_STATUS_LABELS, newsSnapshot, storedNews, storedNewsStatus } from "../../src/lib/opportunities/news.ts";
 import { compare, compareNews } from "../../src/lib/opportunities/comparison.ts";
 
@@ -81,7 +81,7 @@ const body = analysisBody({ ...d, level: 12345.98 }, newsSnapshot(scan, t).news)
 assert.ok(body && !body.includes("12345.98") && !body.includes("future"));
 assert.equal(JSON.parse(body).store, false);
 assert.equal(analysisBody(d, [{ headline: "A".repeat(5000), publishedAt: t }]), null);
-assert.ok(((MAX_BYTES + 1000) * 0.1 + OUTPUT_TOKENS * 0.5) * MAX_CALLS / 1e6 <= 5);
+assert.ok(Buffer.byteLength(body) <= MAX_BYTES);
 const analysis = { verdict: "WATCH", reason: "Mouvement", risk: "Repli" };
 assert.deepEqual(parseReview(analysis), analysis);
 assert.equal(parseReview({ ...analysis, verdict: "BUY" }), null);

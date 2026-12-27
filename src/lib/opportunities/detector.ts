@@ -2,7 +2,7 @@ import { nyDay, nyMinute, nyWeekday } from "../marketdata/ny-time";
 import type { Quote } from "../marketdata/types";
 
 // La version couvre le déclencheur, le filtre et la consigne d'analyse.
-export const VERSION = 3;
+export const VERSION = 4;
 export const MAX_AGE = 5_000;
 export const CHECK_DELAY = 60_000;
 export const CHECK_GRACE = 10_000;

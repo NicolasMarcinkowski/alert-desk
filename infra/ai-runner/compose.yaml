@@ -7,6 +7,7 @@ services:
     environment:
       APP_URL: http://app:3000
       IDEAS_RUNNER_TOKEN: ${IDEAS_RUNNER_TOKEN:?Set IDEAS_RUNNER_TOKEN in .env on NAS}
+      OPPORTUNITIES_RUNNER_TOKEN: ${OPPORTUNITIES_RUNNER_TOKEN:-}
       TZ: UTC
     volumes:
       # Connexion de Codex : réécrite quand il renouvelle ses jetons

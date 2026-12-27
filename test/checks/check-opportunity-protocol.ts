@@ -39,7 +39,7 @@ function ev(symbol: string, day: number, r: number | null, o: Partial<Evaluation
   const entryAt = detectedAt + 5 * MIN;
   const { verdict, late, ...rest } = o;
   return {
-    symbol, detectedAt, userId: null, strategyVersion: 3, filterPassed: true,
+    symbol, detectedAt, userId: null, strategyVersion: 4, filterPassed: true,
     analysisState: "DONE",
     analysis: verdict ? { verdict, reason: "Test.", risk: "Risque.", mode: "avis" } : { mode: "avis" },
     analyzedAt: late ? entryAt : detectedAt + 1200,
@@ -111,7 +111,7 @@ check("Q2 · moyennes", [r6(q2.withNewsMean), r6(q2.withoutNewsMean), r6(q2.diff
 // Centrés : séance 1 (−0,25 + 0,35) = 0,10 ; séance 2 (0,15 − 0,25) = −0,10 ; Σ² 0,02 × 2 = 0,04 ; √ 0,2 / 4 = 0,05 ; t(1) 12,706 → ± 0,6353
 check("Q2 · incertitude par séance", [r6(q2.difference?.se), r6(q2.difference?.low), r6(q2.difference?.high)], [0.05, -0.3853, 0.8853]);
 check("Q2 · réussite avec dénominateurs", [q2.withNewsHit, q2.withoutNewsHit], [{ positive: 2, retained: 2 }, { positive: 1, retained: 2 }]);
-check("Q2 · coût de huit appels au plus", [q2.calls, r6(q2.costUsd)], [8, 0.0052]);
+check("Q2 · appels sur abonnement", q2.calls, 8);
 check("Q2 · on ne sait pas encore", q2.decision, {
   verdict: "UNKNOWN",
   reasons: ["2 séance(s) sur 40 requises", "4 paires valides sur 40 requis", "couverture 67 % < 80 %"],

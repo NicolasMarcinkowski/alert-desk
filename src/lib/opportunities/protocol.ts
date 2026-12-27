@@ -19,10 +19,10 @@ import { EXECUTION_VERSION } from "../outcomes/types";
 import { parseReview, type Review } from "./analysis";
 
 export const PROTOCOL = {
-  key: "opportunites-ia-v1",
+  key: "opportunites-codex-v2",
   frozenAt: "2026-12-27",
   /** `VERSION` de detector.ts au gel ; un contrôle échoue s'ils divergent */
-  strategyVersion: 3,
+  strategyVersion: 4,
   executionVersion: EXECUTION_VERSION,
   horizon: "1h",
   origin: "LIVE",
@@ -35,8 +35,6 @@ export const PROTOCOL = {
   maxSymbolShare: 0.4,
   /** Seuil d'intérêt (en % par événement) : en deçà, pas d'apport utile */
   minUsefulPct: 0.05,
-  /** Coût maximal d'un appel, en dollars (5 000 jetons à 0,10 $/M, 300 à 0,50 $/M) */
-  maxCallCostUsd: 0.00065,
 } as const;
 
 export type Protocol = Omit<typeof PROTOCOL, "startDay"> & { startDay: string | null };
@@ -300,9 +298,8 @@ export interface Q2Report {
   difference: ClusteredMean | null;
   withNewsHit: HitRate;
   withoutNewsHit: HitRate;
-  /** Appels des paires valides (deux chacune) et leur coût maximal */
+  /** Appels des paires valides (deux chacune) */
   calls: number;
-  costUsd: number;
   decision: Decision;
 }
 
@@ -360,7 +357,6 @@ export function evaluateQ2(rows: readonly EvaluationRow[], protocol: Protocol = 
     withNewsHit: hit(pairs.filter((p) => p.withNews).map((p) => p.r)),
     withoutNewsHit: hit(pairs.filter((p) => p.withoutNews).map((p) => p.r)),
     calls: pairs.length * 2,
-    costUsd: pairs.length * 2 * protocol.maxCallCostUsd,
     decision: decide(difference, {
       sessions, count: pairs.length, minCount: protocol.minPairs, noun: "paires valides",
       coverage, symbolShare: topSymbol?.share ?? null,

@@ -20,12 +20,12 @@ function check(label: string, got: unknown, want: unknown) {
 // --- Modes : aucun appel sans choix explicite, jamais sans la clé dédiée
 const mode = (env: Record<string, string>) => aiSettings(env).mode;
 check("rien de configuré : suivi local", mode({}), "local");
-check("clé seule : suivi local, et c'est dit", [mode({ OPPORTUNITIES_OPENAI_KEY: "k" }), aiSettings({ OPPORTUNITIES_OPENAI_KEY: "k" }).note?.startsWith("clé présente, mode non choisi")], ["local", true]);
-check("mode demandé sans clé : suivi local", [mode({ OPPORTUNITIES_AI_MODE: "avis" }), aiSettings({ OPPORTUNITIES_AI_MODE: "avis" }).note], ["local", "mode demandé sans clé : aucun appel"]);
-check("avis ponctuel", mode({ OPPORTUNITIES_OPENAI_KEY: "k", OPPORTUNITIES_AI_MODE: " Avis " }), "avis");
-check("expérience comparative", mode({ OPPORTUNITIES_OPENAI_KEY: "k", OPPORTUNITIES_AI_MODE: "experience" }), "experience");
-check("mode inconnu : suivi local", mode({ OPPORTUNITIES_OPENAI_KEY: "k", OPPORTUNITIES_AI_MODE: "tout" }), "local");
-check("la clé d'un autre module n'active rien", mode({ RADAR_OPENAI_KEY: "k", ANTHROPIC_API_KEY: "k", OPPORTUNITIES_AI_MODE: "avis" }), "local");
+check("clé seule : suivi local, et c'est dit", [mode({ OPPORTUNITIES_RUNNER_TOKEN: "k" }), aiSettings({ OPPORTUNITIES_RUNNER_TOKEN: "k" }).note?.startsWith("liaison configurée, mode non choisi")], ["local", true]);
+check("mode demandé sans jeton interne : suivi local", [mode({ OPPORTUNITIES_AI_MODE: "avis" }), aiSettings({ OPPORTUNITIES_AI_MODE: "avis" }).note], ["local", "mode demandé sans jeton interne : aucun appel"]);
+check("avis ponctuel", mode({ OPPORTUNITIES_RUNNER_TOKEN: "k", OPPORTUNITIES_AI_MODE: " Avis " }), "avis");
+check("expérience comparative", mode({ OPPORTUNITIES_RUNNER_TOKEN: "k", OPPORTUNITIES_AI_MODE: "experience" }), "experience");
+check("mode inconnu : suivi local", mode({ OPPORTUNITIES_RUNNER_TOKEN: "k", OPPORTUNITIES_AI_MODE: "tout" }), "local");
+check("la clé d'un autre module n'active rien", mode({ OPPORTUNITIES_OPENAI_KEY: "k", RADAR_OPENAI_KEY: "k", ANTHROPIC_API_KEY: "k", OPPORTUNITIES_AI_MODE: "avis" }), "local");
 
 // --- Plafonds et délai : valeurs initiales, bornes dures, saisie illisible = défaut
 const s0 = aiSettings({});

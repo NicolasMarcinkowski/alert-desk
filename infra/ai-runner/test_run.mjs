@@ -287,6 +287,42 @@ try {
   assert.equal((await modelCalls("claude")) + (await modelCalls("codex")), 0);
   assert.equal(calls.length, 0);
 
+  // 11. Avis immédiat sur abonnement, indépendamment du passage des idées.
+  const child = spawn(process.execPath, [path.join(here, "run.mjs"), "loop"], {
+    env: {
+      PATH: `${bin}:${process.env.PATH}`, HOME: bin, CODEX_HOME: bin,
+      OPPORTUNITIES_RUNNER_TOKEN: "interne", AI_PROVIDERS: "codex",
+      IDEAS_RUNNER_TOKEN: "test", APP_URL: "http://127.0.0.1:9", OPENAI_API_KEY: "interdit",
+    },
+  });
+  const review = (token) => fetch("http://127.0.0.1:8787/review", {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "x-timeout-ms": "3000" },
+    body: JSON.stringify({ model: "gpt-5.4-mini", reasoning: { effort: "low" },
+      instructions: "Consigne", input: "Cours", text: { format: { schema: {} } } }),
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("exit", () => reject(new Error("lanceur arrêté")));
+    });
+    const auth = path.join(bin, "auth.json");
+    await writeFile(auth, JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "interdit" }));
+    assert.equal((await review("autre")).status, 403);
+    assert.equal((await review("interne")).status, 503);
+    assert.equal(await modelCalls("codex"), 0);
+    await writeFile(auth, JSON.stringify({ auth_mode: "chatgpt" }));
+    assert.deepEqual(await (await review("interne")).json(), ANSWER);
+    const call = await seen("codex");
+    assert.equal(call.input, "Consigne\n\nCours");
+    assert.ok(call.args.includes('forced_login_method="chatgpt"'));
+    assert.ok(!call.env.includes("OPENAI_API_KEY") && !call.env.includes("OPPORTUNITIES_RUNNER_TOKEN"));
+    await setMode("codex", "quota");
+    assert.equal((await review("interne")).status, 503);
+    assert.equal(await modelCalls("codex"), 2);
+  } finally {
+    child.kill();
+  }
+
   console.log("lanceur ok");
 } finally {
   server.close();

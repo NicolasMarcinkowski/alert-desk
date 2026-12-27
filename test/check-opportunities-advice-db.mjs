@@ -29,7 +29,7 @@ try {
   const USERS = ["owner", "sub1", "sub2"];
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test",
-    OPPORTUNITIES_OPENAI_KEY: "cle-factice", OPPORTUNITIES_AI_MODE: "avis",
+    OPPORTUNITIES_RUNNER_TOKEN: "cle-factice", OPPORTUNITIES_AI_MODE: "avis",
     OPPORTUNITIES_AI_DAILY_MAX: "4", OPPORTUNITIES_AI_TIMEOUT_MS: "300",
     ALLOWED_EMAILS: USERS.map((id) => id + "@example.invalid").join(","),
     APP_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -49,7 +49,7 @@ try {
   const messages = [];
   globalThis.fetch = async (target, options) => {
     const body = JSON.parse(options.body);
-    if (String(target) === "https://api.openai.com/v1/responses") {
+    if (String(target) === "http://ai-runner:8787/review") {
       const input = JSON.parse(body.input);
       modelCalls.push({ symbol: input.symbol, raw: options.body });
       const plan = MODEL[input.symbol];
@@ -58,7 +58,7 @@ try {
       await sleep(plan.real);
       clock += plan.simulated;
       const text = JSON.stringify({ verdict: plan.verdict, reason: `Mouvement net sur ${input.symbol}.`, risk: "Retour sous le niveau.", missing: "Volume de la séance." });
-      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+      return Response.json(JSON.parse(text));
     }
     const hook = /^https:\/\/discord\.com\/api\/webhooks\/\d+\/(\w+)$/.exec(String(target));
     if (hook) {

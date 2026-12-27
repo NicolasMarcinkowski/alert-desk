@@ -2,14 +2,12 @@
  * Opportunités — pilote d'avis IA au franchissement (PUR, aucune I/O).
  *
  * Trois modes séparés, choisis explicitement par `OPPORTUNITIES_AI_MODE` :
- *  - local      : suivi sans modèle. C'est le défaut, même si une clé existe :
- *                 aucun appel payant ne commence sans un choix de mode ;
+ *  - local      : suivi sans modèle. C'est le défaut, même avec le lanceur :
+ *                 aucun appel ne commence sans un choix de mode ;
  *  - avis       : un avis bref par événement ADMISSIBLE ;
  *  - experience : en plus, un second avis témoin sans actualités sur les
  *                 cassures publiques qui en ont (comparaison, lot 6).
- * Le seul fournisseur est la clé dédiée `OPPORTUNITIES_OPENAI_KEY`. Le lanceur
- * sur abonnement des idées IA consulte l'app toutes les cinq minutes : ce n'est
- * pas un mécanisme de réponse rapide, il ne sert pas ici (docs/opportunites.md).
+ * Le lanceur Codex sur abonnement reçoit les demandes immédiatement.
  *
  * L'avis n'est jamais sur le chemin de l'alerte : la notification part au
  * contrôle à +1 min, la mesure est inscrite à la détection, et un avis reçu
@@ -25,7 +23,7 @@ export type AiMode = "local" | "avis" | "experience";
 /** Plafonds initiaux du pilote — justifiés dans docs/opportunites.md, à relever en connaissance de cause. */
 export const DEFAULT_DAILY_MAX = 30;
 export const DEFAULT_MONTHLY_MAX = 400;
-/** Plafond absolu, celui du calcul de coût d'`analysis.ts` : aucun réglage ne le dépasse. */
+/** Plafond absolu de tentatives : aucun réglage ne le dépasse. */
 export const HARD_MONTHLY_MAX = 5_000;
 export const HARD_DAILY_MAX = 500;
 /** Attente maximale d'une réponse. Au-delà, la fiche reste sans avis. */
@@ -35,7 +33,7 @@ export const START_LIMIT_MS = 10_000;
 
 export interface AiSettings {
   mode: AiMode;
-  keyPresent: boolean;
+  runnerConfigured: boolean;
   dailyMax: number;
   monthlyMax: number;
   timeoutMs: number;
@@ -50,21 +48,21 @@ function bounded(raw: string | undefined, fallback: number, min: number, max: nu
 
 /** Réglages du pilote lus dans l'environnement. Une valeur illisible rend le défaut, jamais plus. */
 export function aiSettings(env: Record<string, string | undefined>): AiSettings {
-  const keyPresent = Boolean(env.OPPORTUNITIES_OPENAI_KEY);
+  const runnerConfigured = Boolean(env.OPPORTUNITIES_RUNNER_TOKEN);
   const asked = (env.OPPORTUNITIES_AI_MODE ?? "").trim().toLowerCase();
   const wanted: AiMode = asked === "avis" || asked === "experience" ? asked : "local";
-  const mode: AiMode = keyPresent ? wanted : "local";
+  const mode: AiMode = runnerConfigured ? wanted : "local";
   const note =
     mode !== "local"
       ? null
       : wanted !== "local"
-        ? "mode demandé sans clé : aucun appel"
-        : keyPresent
-          ? "clé présente, mode non choisi : aucun appel (OPPORTUNITIES_AI_MODE=avis pour l’activer)"
+        ? "mode demandé sans jeton interne : aucun appel"
+        : runnerConfigured
+          ? "liaison configurée, mode non choisi : aucun appel (OPPORTUNITIES_AI_MODE=avis pour l’activer)"
           : null;
   return {
     mode,
-    keyPresent,
+    runnerConfigured,
     dailyMax: bounded(env.OPPORTUNITIES_AI_DAILY_MAX, DEFAULT_DAILY_MAX, 0, HARD_DAILY_MAX),
     monthlyMax: bounded(env.OPPORTUNITIES_AI_MONTHLY_MAX, DEFAULT_MONTHLY_MAX, 0, HARD_MONTHLY_MAX),
     timeoutMs: bounded(env.OPPORTUNITIES_AI_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 50, DEFAULT_TIMEOUT_MS),

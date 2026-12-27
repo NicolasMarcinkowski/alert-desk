@@ -26,6 +26,8 @@
  *   node run.mjs codex-login                connexion de Codex par code (machine sans navigateur)
  */
 
+import { createServer } from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -149,7 +151,7 @@ async function callClaude(prompt, schema, cwd) {
   };
 }
 
-async function callCodex(prompt, schema, cwd) {
+async function callCodex(prompt, schema, cwd, reviewTimeout) {
   const schemaFile = path.join(cwd, "schema.json");
   const outFile = path.join(cwd, "answer.json");
   await writeFile(schemaFile, JSON.stringify(schema));
@@ -167,9 +169,12 @@ async function callCodex(prompt, schema, cwd) {
     "-o", outFile,
     "-C", cwd,
   ];
-  if (process.env.CODEX_MODEL) args.push("-m", process.env.CODEX_MODEL);
-  if (process.env.CODEX_EFFORT) args.push("--effort", process.env.CODEX_EFFORT);
+  if (reviewTimeout) {
+    args.push("-m", "gpt-5.4-mini", "--effort", "low", "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"', "-c", "features.shell_tool=false");
+  } else if (process.env.CODEX_MODEL) args.push("-m", process.env.CODEX_MODEL);
+  if (!reviewTimeout && process.env.CODEX_EFFORT) args.push("--effort", process.env.CODEX_EFFORT);
   const { code, stdout, stderr } = await run("codex", args, {
+    timeoutMs: reviewTimeout,
     // Codex n'a pas de consigne système séparée : elle précède le tableau
     input: `${prompt.system}\n\n${prompt.user}`,
     cwd,
@@ -341,6 +346,46 @@ async function check() {
   }
 }
 
+// Service interne sans port publié. Deux places pour l'avis et son témoin.
+function serveReviews(token) {
+  const expected = Buffer.from(`Bearer ${token}`);
+  let active = 0;
+  createServer({ requestTimeout: 8000 }, async (req, res) => {
+    const fail = (status) => res.writeHead(status).end();
+    const auth = Buffer.from(req.headers.authorization ?? "");
+    if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) return fail(403);
+    if (req.method !== "POST" || req.url !== "/review") return fail(404);
+    const timeoutMs = Number(req.headers["x-timeout-ms"]);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 50 || timeoutMs > 8000) return fail(400);
+    if (active >= 2) return fail(429);
+    active++;
+    let cwd;
+    try {
+      let raw = "";
+      for await (const chunk of req.setEncoding("utf8")) {
+        raw += chunk;
+        if (Buffer.byteLength(raw) > 4000) return fail(413);
+      }
+      const body = JSON.parse(raw);
+      if (body.model !== "gpt-5.4-mini" || body.reasoning?.effort !== "low" ||
+          typeof body.instructions !== "string" || typeof body.input !== "string" ||
+          !body.text?.format?.schema) return fail(400);
+      const home = process.env.CODEX_HOME || path.join(process.env.HOME, ".codex");
+      const login = JSON.parse(await readFile(path.join(home, "auth.json"), "utf8"));
+      if (login.auth_mode !== "chatgpt" || login.OPENAI_API_KEY) return fail(503);
+      cwd = await mkdtemp(path.join(tmpdir(), "review-"));
+      const answer = await callCodex({ system: body.instructions, user: body.input },
+        body.text.format.schema, cwd, timeoutMs);
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer.output));
+    } catch {
+      fail(503);
+    } finally {
+      active--;
+      if (cwd) await rm(cwd, { recursive: true, force: true }).catch(() => {});
+    }
+  }).listen(8787);
+}
+
 const [mode = "loop", target = "all", ...rest] = process.argv.slice(2);
 if (mode === "check") {
   await check();
@@ -361,6 +406,9 @@ if (mode === "check") {
   if (!RUNNER_TOKEN && !ADMIN_TOKEN) {
     log("IDEAS_RUNNER_TOKEN absent : rien à faire");
     process.exit(1);
+  }
+  if (PROVIDERS.includes("codex") && process.env.OPPORTUNITIES_RUNNER_TOKEN) {
+    serveReviews(process.env.OPPORTUNITIES_RUNNER_TOKEN);
   }
   log(`lanceur démarré · ${PROVIDERS.join(", ")} · app ${APP_URL}`);
   for (;;) {

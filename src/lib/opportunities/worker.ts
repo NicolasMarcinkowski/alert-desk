@@ -183,7 +183,7 @@ function ask(body: string, key: string, settings: AiSettings): Promise<Asked> {
 // choisi et l'événement le permettent. Rien ici n'est attendu par l'alerte.
 async function analyze(id: string, d: Detection, owner: string | null) {
   const settings = aiSettings(process.env);
-  const key = process.env.OPPORTUNITIES_OPENAI_KEY;
+  const key = process.env.OPPORTUNITIES_RUNNER_TOKEN;
   const scan = await prisma.radarScan.findUnique({ where: { symbol: d.symbol } }).catch(() => null);
   const snapshot = newsSnapshot(scan, d.detectedAt);
   const prepared = prepareReview(d, snapshot.news);

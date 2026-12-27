@@ -24,17 +24,17 @@ try {
   }
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1",
-    OPPORTUNITIES_AI_MODE: "experience", OPPORTUNITIES_OPENAI_KEY: "test", ALLOWED_EMAILS: "owner@example.invalid,other@example.invalid",
+    OPPORTUNITIES_AI_MODE: "experience", OPPORTUNITIES_RUNNER_TOKEN: "test", ALLOWED_EMAILS: "owner@example.invalid,other@example.invalid",
     TELEGRAM_BOT_TOKEN: "test", APP_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
   });
   const calls = [];
   globalThis.fetch = async (target, options) => {
     calls.push({ target, body: JSON.parse(options.body) });
     if (target === "https://api.telegram.org/bottest/sendMessage") return Response.json({ ok: true });
-    assert.equal(target, "https://api.openai.com/v1/responses");
+    assert.equal(target, "http://ai-runner:8787/review");
     const withNews = JSON.parse(JSON.parse(options.body).input).news.length > 0;
-    const text = JSON.stringify({ verdict: withNews ? "WATCH" : "DISCARD", reason: "Test", risk: "Risque" });
-    return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+    const text = JSON.stringify({ verdict: withNews ? "WATCH" : "DISCARD", reason: "Test", risk: "Risque", missing: "Aucune" });
+    return Response.json(JSON.parse(text));
   };
   // L'adaptateur possède son pool et le ferme avec $disconnect.
   const { PrismaPg } = await import("@prisma/adapter-pg");
@@ -129,7 +129,7 @@ try {
   await until(async () => await db.opportunity.count({ where: { symbol: "AMD", analysisState: "SKIPPED" } }) === 1);
   assert.equal((await db.opportunity.findFirst({ where: { symbol: "AMD" } })).filterPassed, null);
   assert.equal(calls.length, 3);
-  delete process.env.OPPORTUNITIES_OPENAI_KEY;
+  delete process.env.OPPORTUNITIES_RUNNER_TOKEN;
   await db.radarScan.create({ data: {
     symbol: "TSLA", updated: new Date(t),
     payload: { newsOk: true, news: [{ headline: "Titre sans IA", time: t - 500 }] },

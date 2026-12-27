@@ -25,7 +25,7 @@ try {
     await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
   }
   const USERS = ["disc", "tele", "both", "none", "nocfg"];
-  delete process.env.OPPORTUNITIES_OPENAI_KEY; // l'envoi doit fonctionner sans clé IA
+  delete process.env.OPPORTUNITIES_RUNNER_TOKEN; // l'envoi doit fonctionner sans clé IA
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test",
     ALLOWED_EMAILS: USERS.map((id) => id + "@example.invalid").join(","),

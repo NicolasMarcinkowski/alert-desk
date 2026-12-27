@@ -1,12 +1,9 @@
 import type { Detection } from "./detector";
 import type { News } from "./news";
 
-export const MODEL = "gpt-6-luna";
-// 0,1 cent réservé par tentative. À 0,10 $/M en entrée et 0,50 $/M
-// en sortie : 4 000 octets UTF-8 + marge de protocole et 300 jetons de sortie.
-export const MAX_CALLS = 5_000;
+export const MODEL = "gpt-5.4-mini";
 export const MAX_BYTES = 4_000;
-export const OUTPUT_TOKENS = 300;
+
 
 export type Verdict = "WATCH" | "WAIT" | "DISCARD";
 /** Conclusion courte (`reason`), argument contraire (`risk`), données manquantes (`missing`, depuis la version 3). */
@@ -38,7 +35,7 @@ export function analysisBody(d: Detection, news: News[]) {
   });
   const body = JSON.stringify({
     model: MODEL, store: false, instructions, input,
-    reasoning: { effort: "none" }, max_output_tokens: OUTPUT_TOKENS,
+    reasoning: { effort: "low" },
     text: { format: {
       type: "json_schema", name: "observation", strict: true,
       schema: {
@@ -64,19 +61,12 @@ export function prepareReview(d: Detection, news: News[]) {
 }
 
 export async function requestReview(body: string, key: string, timeoutMs = 8_000): Promise<Review | null> {
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+  const response = await fetch("http://ai-runner:8787/review", {
+    method: "POST", redirect: "error",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Timeout-Ms": String(timeoutMs) },
     body, signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) return null;
-  const result = await response.json();
-  if (result.status !== "completed") return null;
-  for (const item of result.output ?? []) {
-    if (item.type !== "message") continue;
-    for (const c of item.content ?? []) {
-      if (c.type === "output_text") return parseReview(JSON.parse(c.text));
-    }
-  }
-  return null;
+  const review = parseReview(await response.json());
+  return review?.missing ? review : null;
 }

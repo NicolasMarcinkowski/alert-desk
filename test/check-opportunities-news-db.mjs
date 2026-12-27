@@ -23,7 +23,7 @@ try {
   for (const dir of readdirSync("prisma/migrations").filter((d) => /^\d/.test(d)).sort()) {
     await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
   }
-  for (const key of ["OPPORTUNITIES_OPENAI_KEY", "OPPORTUNITIES_AI_MODE", "RADAR_OPENAI_KEY", "FINNHUB_API_KEY"]) delete process.env[key];
+  for (const key of ["OPPORTUNITIES_RUNNER_TOKEN", "OPPORTUNITIES_AI_MODE", "RADAR_OPENAI_KEY", "FINNHUB_API_KEY"]) delete process.env[key];
   Object.assign(process.env, {
     DATABASE_URL: url.toString(), OPPORTUNITIES_ENABLED: "1", TELEGRAM_BOT_TOKEN: "test",
     ALLOWED_EMAILS: "owner@example.invalid", APP_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -33,10 +33,10 @@ try {
   globalThis.fetch = async (target, options) => {
     const body = JSON.parse(options.body);
     calls.push({ target: String(target), body });
-    assert.equal(String(target), "https://api.openai.com/v1/responses", "appel réseau inattendu : " + target);
+    assert.equal(String(target), "http://ai-runner:8787/review", "appel réseau inattendu : " + target);
     const withNews = JSON.parse(body.input).news.length > 0;
-    const text = JSON.stringify({ verdict: withNews ? "WATCH" : "DISCARD", reason: "Test", risk: "Risque" });
-    return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+    const text = JSON.stringify({ verdict: withNews ? "WATCH" : "DISCARD", reason: "Test", risk: "Risque", missing: "Aucune" });
+    return Response.json(JSON.parse(text));
   };
 
   const { PrismaPg } = await import("@prisma/adapter-pg");
@@ -47,7 +47,7 @@ try {
   const { VERSION } = await import("../src/lib/opportunities/detector.ts");
   const { storedNews, storedNewsStatus } = await import("../src/lib/opportunities/news.ts");
   const { loadAlertRules, evaluateQuote } = await import("../src/lib/engine/alert-evaluator.ts");
-  assert.equal(VERSION, 3, "consigne : extraits (v2) puis données manquantes (v3) ; les fiches précédentes restent à part");
+  assert.equal(VERSION, 4, "consigne : extraits (v2) puis données manquantes (v3) ; les fiches précédentes restent à part");
 
   await db.user.create({ data: { id: "owner", email: "owner@example.invalid", opportunityAlerts: true } });
   // Seuil PRIVÉ sur GOOGL, sans cassure publique
@@ -142,7 +142,7 @@ try {
 
   // ── 6. Événement PRIVÉ (alerte personnelle), avec une clé et l'expérience activée pour l'essai :
   //       la fiche privée reçoit la même photo, UN seul avis (pas de témoin), et son seuil ne part pas au modèle
-  process.env.OPPORTUNITIES_OPENAI_KEY = "test";
+  process.env.OPPORTUNITIES_RUNNER_TOKEN = "test";
   process.env.OPPORTUNITIES_AI_MODE = "experience";
   await scan("GOOGL", T + 2700 - min, { newsOk: true, news: [{ headline: "Annonce publique", time: T - 10 * min, summary: "Fait déjà public", source: "Test" }] });
   evaluateQuote(trade(T + 2700, "GOOGL", 102));
