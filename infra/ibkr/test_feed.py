@@ -66,13 +66,20 @@ def test_wanted():
 async def test_options():
     ib = feed.IB()
     requested, cancelled = [], []
-    feed.WANTED.write_text(json.dumps({"options": [ROW]}))
+    # A contract IBKR does not know sits next to the real one: it must never be requested
+    feed.WANTED.write_text(json.dumps({"options": [{**ROW, "key": "ZZZZ270115C00140000", "symbol": "ZZZZ"}, ROW]}))
 
     async def connect(*args, **kwargs):
         assert kwargs["readonly"]
 
+    async def qualify(*contracts):
+        for c in contracts:
+            c.conId = 0 if c.symbol == "ZZZZ" else 1000 + int(c.strike)
+        return [None if c.symbol == "ZZZZ" else c for c in contracts]
+
     def market_data(contract, ticks, snapshot, regulatory):
         assert (ticks, snapshot, regulatory) == ("", False, False)
+        assert contract.conId, "a contract is only quoted once IBKR has recognised it"
         requested.append(Ticker(contract=contract))
         return requested[-1]
 
@@ -87,6 +94,7 @@ async def test_options():
 
     with patch.object(feed, "IB", return_value=ib), patch.object(ib, "connectAsync", connect), \
             patch.object(ib, "reqRealTimeBars", lambda *a: None), patch.object(ib, "reqMktData", market_data), \
+            patch.object(ib, "qualifyContractsAsync", qualify), \
             patch.object(ib, "cancelMktData", lambda contract: cancelled.append(contract)), \
             patch.object(feed, "TICK", 0.02), patch.object(feed, "PING_EVERY", 10**9):
         running = asyncio.ensure_future(feed.session())

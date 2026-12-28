@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 
-from ib_async import IB, Option, Stock
+from ib_async import IB, Option, StartupFetch, Stock
 
 OUTPUT = Path("/quotes/market.json")
 WANTED = Path("/wanted/options.json")
@@ -75,6 +75,7 @@ async def session():
     snapshot = {}
     tickers = {}
     pending = set()
+    unknown = set()  # wanted contracts IBKR does not know: not asked again while still wanted
 
     def on_error(req_id, code, message, *args):
         if code in (1100, 1101, 1300, 10225, 504):
@@ -109,28 +110,43 @@ async def session():
             if ticker in updated:
                 refresh(key)
 
-    def sync():
+    async def sync():
         wanted = wanted_options()
+        unknown.intersection_update(wanted)
         for key in [k for k in tickers if k not in wanted]:
             ib.cancelMktData(tickers.pop(key).contract)
             refresh(key)
-        for key, contract in wanted.items():
-            if key not in tickers:
+        fresh = [(k, c) for k, c in wanted.items() if k not in tickers and k not in unknown]
+        if not fresh:
+            return
+        # The library refuses to quote a contract without its IBKR id (conId):
+        # have it recognised first. A failure here must not stop SPY / QQQ.
+        try:
+            found = await asyncio.wait_for(ib.qualifyContractsAsync(*(c for _, c in fresh)), 15)
+        except Exception as exc:
+            print("option contracts not recognised:", type(exc).__name__)
+            return
+        for (key, _), contract in zip(fresh, found):
+            if getattr(contract, "conId", 0):
                 tickers[key] = ib.reqMktData(contract, "", False, False)
+            else:
+                unknown.add(key)
 
     ib.errorEvent += on_error
     ib.disconnectedEvent += reset.set
     ib.barUpdateEvent += on_bar
     ib.pendingTickersEvent += on_tickers
     try:
-        await ib.connectAsync("gateway", 4003, clientId=37, readonly=True, timeout=15, fetchFields=0)
+        # Aucune donnée de compte au démarrage. Un drapeau vide et non 0 : la
+        # bibliothèque refuse un entier (TypeError à la connexion, vu le 28 déc. 2026).
+        await ib.connectAsync("gateway", 4003, clientId=37, readonly=True, timeout=15, fetchFields=StartupFetch(0))
         for symbol in SYMBOLS:
             ib.reqRealTimeBars(Stock(symbol, "SMART", "USD"), 5, "TRADES", True)
         print("SPY / QQQ subscriptions requested")
         ticks = 0
         while not reset.is_set():
             if ticks % SYNC_EVERY == 0:
-                sync()
+                await sync()
             if pending:
                 pending.clear()
                 publish(snapshot)
