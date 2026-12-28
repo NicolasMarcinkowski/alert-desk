@@ -2,8 +2,8 @@
 // (ouverture, formation, franchissement, constat, échec avant le contrôle), le
 // contrat coté par une chaîne factice, le message Discord créé puis réécrit —
 // l'état d'abord, la prime ensuite —, ses reprises (429, message disparu,
-// panne), la reprise après redémarrage, le silence du radar pour les abonnés
-// servis, l'inscription au labo.
+// annonce non remise, panne), une écriture perdue réparée, la reprise après
+// redémarrage, le silence du radar par titre et par abonné, l'inscription au labo.
 // Exécution locale volontaire, hors CI :
 // TEST_ENV_FILE=<fichier avec DATABASE_URL locale> node --conditions=react-server \
 //   --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/check-stairs-db.mjs
@@ -120,7 +120,9 @@ try {
 
   // ── Avant l'ouverture : reprise (rien à reprendre) et lecture de la veille ──
   await tick("09:29:00", 100);
-  assert.deepEqual([...(await stairAudience(now))], [], "avant le premier cours de séance, l'escalier ne parle pas : le radar garde la parole");
+  assert.deepEqual([...(await stairAudience("QQQ", now))], [], "avant le premier cours de séance, rien n'est armé : le radar garde la parole");
+  await tick("09:30:00", 101);
+  assert.deepEqual([...(await stairAudience("QQQ", now))].sort(), ["owner", "radar"], "dès l'ouverture, les extrêmes de la veille (lus avant) sont suivis");
 
   // ── Ouverture : fourchette 100–101, une transaction par minute ──
   for (let m = 0; m < 30; m++) {
@@ -141,9 +143,11 @@ try {
   await tick("10:03:00", 100.9);
   assert.equal(of("owner").length, 1, "pas de second message pendant l'approche");
 
-  // ── Qui se tait ailleurs : seulement les abonnés que l'escalier sert, tant qu'il reçoit des cours ──
-  assert.deepEqual([...(await stairAudience(now))].sort(), ["owner", "radar"]);
-  assert.deepEqual([...(await stairAudience(now + 6 * 60_000))], [], "plus de cours depuis 6 minutes : le radar et les Opportunités reprennent la parole");
+  // ── Qui se tait ailleurs : par titre, pour les abonnés que l'escalier sert, tant qu'il reçoit des cours ──
+  assert.deepEqual([...(await stairAudience("QQQ", now))].sort(), ["owner", "radar"]);
+  assert.deepEqual([...(await stairAudience("NVDA", now))], [], "titre sans escalier armé : le radar et les Opportunités parlent");
+  assert.deepEqual([...(await stairAudience("XOM", now))], [], "titre hors de la liste de l'escalier : idem");
+  assert.deepEqual([...(await stairAudience("QQQ", now + 6 * 60_000))], [], "plus de cours depuis 6 minutes : ils reprennent la parole");
 
   // ── Déclenché : l'état part tout de suite, la prime du moment suit ──
   await tick("10:03:58", 100.95);
@@ -192,10 +196,16 @@ try {
   assert.match(of("owner").at(-1).text, /^DÉCLENCHÉ · QQQ 12\/30 99P @ 0\.55 /);
   const first = (await row(-1)).messages.owner;
 
-  failures.push({ user: "owner", method: "PATCH", status: 404 });
+  // L'écriture du franchissement est perdue (comme après une coupure de la base) : la suite la répare
+  await test.query(`UPDATE app.stair_events SET stage = 'FORMING', triggered_at = NULL, trigger_price = NULL WHERE symbol = 'QQQ' AND direction = -1`);
+  // Message disparu, puis panne à l'envoi du remplaçant : l'annonce reste due et repart
+  failures.push({ user: "owner", method: "PATCH", status: 404 }, { user: "owner", method: "POST", status: 500 });
+  const before31 = of("owner").length;
   await tick("10:31:00", 99.5);
   r = await row(-1);
-  assert.notEqual(r.messages.owner, first, "message disparu : remplacé par un neuf, dont l'identifiant est gardé");
+  assert.deepEqual([r.stage, r.triggeredAt.getTime(), Number(r.triggerPrice), r.checks.length], ["HELD", at("10:21:00"), 99.9, 1], "franchissement réécrit avec son constat");
+  assert.deepEqual(kinds("owner").slice(before31), ["PATCH 404", "POST 500", "post"], "message disparu, envoi du remplaçant en panne, puis remis");
+  assert.notEqual(r.messages.owner, first, "le nouveau message est gardé pour la suite");
   assert.match(of("owner").at(-1).text, /^TIENT · [\s\S]*\+10 min : tient \(99,50\) · option 0\.50, soit ×0,91$/);
   assert.equal(of("owner").at(-1).id, r.messages.owner);
 
@@ -234,7 +244,7 @@ try {
   assert.equal(await db.stairEvent.count({ where: { symbol: "XOM" } }), 0);
 
   const posts = of("owner").filter((d) => d.kind === "post").length;
-  console.log(`OK · abonné principal : ${posts} messages créés, ${of("owner").filter((d) => d.kind === "edit").length} réécritures · formation, franchissement, échec avant le contrôle, reprises Discord, redémarrage, silence ciblé du radar, labo`);
+  console.log(`OK · abonné principal : ${posts} messages créés, ${of("owner").filter((d) => d.kind === "edit").length} réécritures · formation, franchissement, échec avant le contrôle, reprises Discord, écriture réparée, redémarrage, silence du radar par titre, labo`);
 } finally {
   Date.now = realNow;
   await db?.$disconnect();

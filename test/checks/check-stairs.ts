@@ -223,6 +223,48 @@ function triggered(): StairMachine {
   check("l'autre sens reste suivi", tick(m, 99.9, 10, 6), ["TRIGGERED OPENING bas 100 @99.9"]);
 }
 
+// ── Reste-t-il quelque chose à annoncer sur ce titre ? (le radar ne se tait que dans ce cas) ──
+{
+  const FIVE = 5 * 60_000;
+  const m = new StairMachine(clock);
+  check("avant tout cours : non", m.live("TEST", at(9, 30), FIVE), false);
+  opening(m);
+  check("ouverture en cours, sans extrêmes de la veille : rien d'armé", m.live("TEST", at(9, 59), FIVE), false);
+  tick(m, 100.5, 10, 0);
+  check("10:00, fourchette armée : oui", m.live("TEST", at(10, 0), FIVE), true);
+  check("un autre titre : non", m.live("AUTRE", at(10, 0), FIVE), false);
+  check("plus de cours depuis 6 minutes : non", m.live("TEST", at(10, 6), FIVE), false);
+  tick(m, 100.5, 15, 0, 5);
+  check("dernière heure, rien de déclenché : plus rien à annoncer", m.live("TEST", at(15, 0, 5), FIVE), false);
+}
+{
+  const FIVE = 5 * 60_000;
+  const m = new StairMachine(clock);
+  m.setPreviousDay("TEST", DAY, 102, 99);
+  tick(m, 100.5, 9, 31);
+  check("dès l'ouverture avec les extrêmes de la veille : oui", m.live("TEST", at(9, 31), FIVE), true);
+  const late = new StairMachine(clock);
+  late.setPreviousDay("TEST", DAY, 102, 99);
+  tick(late, 100.5, 11, 0);
+  tick(late, 100.6, 11, 1);
+  check("séance prise en route (redémarrage) : rien d'armé, le radar garde la parole", late.live("TEST", at(11, 1), FIVE), false);
+}
+{
+  const FIVE = 5 * 60_000;
+  const m = new StairMachine(clock);
+  opening(m);
+  tick(m, 100.95, 10, 3, 58);
+  tick(m, 101.05, 10, 4); // haut déclenché
+  tick(m, 100.6, 10, 6, 30);
+  tick(m, 100.7, 10, 7, 5); // haut échoué
+  check("un escalier fini, l'autre sens encore armé : oui", m.live("TEST", at(10, 7, 5), FIVE), true);
+  tick(m, 100.05, 10, 8, 58);
+  tick(m, 99.9, 10, 9); // bas déclenché
+  tick(m, 100.2, 10, 9, 40);
+  tick(m, 100.3, 10, 10, 2); // bas échoué
+  check("tous les escaliers du titre finis : non", m.live("TEST", at(10, 10, 2), FIVE), false);
+}
+
 // ── Identité et indépendance des titres ──
 {
   const m = new StairMachine(clock);
@@ -231,7 +273,9 @@ function triggered(): StairMachine {
   m.observe({ symbol: "AAA", price: 100.95, ts: at(10, 3, 58) });
   const [e] = m.observe({ symbol: "AAA", price: 101.05, ts: at(10, 4) });
   check("identité : version, jour, titre, niveau, sens", e.id, "esc:1:2026-12-29:AAA:OPENING:H");
-  check("le franchissement porte son instant", e.triggeredAt, at(10, 4));
+  check("le franchissement porte son instant et son cours", [e.triggeredAt, e.triggerPrice], [at(10, 4), 101.05]);
+  const [held] = m.observe({ symbol: "AAA", price: 101.4, ts: at(10, 14) });
+  check("chaque suite les porte aussi : une écriture perdue se répare", [held.stage, held.triggeredAt, held.triggerPrice], ["HELD", at(10, 4), 101.05]);
   check("un titre ne déclenche pas l'autre", brief(m.observe({ symbol: "BBB", price: 100.5, ts: at(10, 4) })), []);
 }
 

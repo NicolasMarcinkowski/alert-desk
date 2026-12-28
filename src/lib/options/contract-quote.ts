@@ -15,9 +15,40 @@ export interface RuleChain {
   legs: Leg[];
 }
 
+/** Une chaîne lue est gardée une minute : elle a 15 minutes de retard, et hausse et baisse d'un titre la partagent */
+const CHAIN_TTL_MS = 60_000;
+/** Lectures l'une après l'autre, espacées : l'accès Yahoo des options est fragile et sert aussi les photos du soir */
+const CHAIN_GAP_MS = 250;
+
+type Chain = Awaited<ReturnType<typeof fetchOptionsChain>>;
+interface Memory {
+  cache: Map<string, { at: number; chain: Promise<Chain> }>;
+  tail: Promise<unknown>;
+}
+const globalRef = globalThis as unknown as { __alertDeskRuleChains?: Memory };
+const memory = (): Memory =>
+  (globalRef.__alertDeskRuleChains ??= { cache: new Map(), tail: Promise.resolve() });
+
+function chainOnce(symbol: string, epoch?: number): Promise<Chain> {
+  const m = memory();
+  const key = `${symbol}:${epoch ?? "proche"}`;
+  const now = Date.now();
+  const hit = m.cache.get(key);
+  if (hit && now - hit.at < CHAIN_TTL_MS) return hit.chain;
+  const chain = m.tail.then(() => fetchOptionsChain(symbol, epoch)).catch(() => null);
+  m.tail = chain.then(() => new Promise((r) => setTimeout(r, CHAIN_GAP_MS)));
+  for (const [k, v] of m.cache) if (now - v.at >= CHAIN_TTL_MS) m.cache.delete(k);
+  m.cache.set(key, { at: now, chain });
+  // Une lecture manquée n'est pas gardée : la suivante réessaie
+  void chain.then((c) => {
+    if (!c && m.cache.get(key)?.chain === chain) m.cache.delete(key);
+  });
+  return chain;
+}
+
 /**
  * Calls ou puts de l'échéance de la règle — ou de `expiry` quand le contrat
- * est déjà choisi : un seul appel dans ce cas. null si la chaîne manque.
+ * est déjà choisi : une seule lecture dans ce cas. null si la chaîne manque.
  */
 export async function ruleChain(
   symbol: string,
@@ -25,16 +56,16 @@ export async function ruleChain(
   now: number,
   expiry?: string
 ): Promise<RuleChain | null> {
-  let chain;
+  let chain: Chain;
   if (expiry) {
-    chain = await fetchOptionsChain(symbol, Date.parse(`${expiry}T00:00:00Z`) / 1000);
+    chain = await chainOnce(symbol, Date.parse(`${expiry}T00:00:00Z`) / 1000);
   } else {
-    const nearest = await fetchOptionsChain(symbol);
+    const nearest = await chainOnce(symbol);
     if (!nearest) return null;
     const epoch = ideaExpiry(nearest.expirations ?? [], nyDay(now));
     if (epoch === null) return null;
     const wanted = new Date(epoch * 1000).toISOString().slice(0, 10);
-    chain = nearest.expiry === wanted ? nearest : await fetchOptionsChain(symbol, epoch);
+    chain = nearest.expiry === wanted ? nearest : await chainOnce(symbol, epoch);
   }
   if (!chain) return null;
   return {

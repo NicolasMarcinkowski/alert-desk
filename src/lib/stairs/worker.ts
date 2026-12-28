@@ -9,7 +9,8 @@
  * inscrit au laboratoire comme tout autre signal.
  *
  * L'escalier remplace sur Discord le radar et les cassures d'Opportunités,
- * pour ses abonnés et seulement tant qu'il tourne vraiment (`stairAudience`).
+ * titre par titre, pour ses abonnés, et seulement là où il lui reste quelque
+ * chose à annoncer (`stairAudience`).
  * Rien ici ne passe d'ordre. Tout est « à l'essai ».
  */
 
@@ -35,9 +36,15 @@ import {
   type StairEvent,
 } from "./machine";
 import { stairMessage, type StairView } from "./message";
-import { noteStairTick, stairsEnabled, stairsSpeaking } from "./status";
 
-export { stairsEnabled } from "./status";
+/**
+ * Actif par défaut en production seulement (comme le radar) ;
+ * `STAIRS_ENABLED=1` l'active en dev, `STAIRS_DISABLED=1` le coupe partout.
+ */
+export function stairsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.STAIRS_DISABLED === "1") return false;
+  return env.NODE_ENV === "production" || env.STAIRS_ENABLED === "1";
+}
 
 /** Titres suivis : ceux dont les options sont les plus liquides. */
 export const STAIR_SYMBOLS = ["SPY", "QQQ", "NVDA", "TSLA", "AAPL", "AMZN", "META", "AMD"] as const;
@@ -53,6 +60,8 @@ const PREVIOUS_RETRY_MS = 10 * 60_000;
 const QUOTE_WAIT_MS = 4_000;
 /** Un envoi Discord en échec est repris à chaque passage d'horloge, tant de fois au plus (5 minutes) */
 const MAX_REDELIVERIES = 20;
+/** Sans cours en direct depuis ce délai, un titre n'est plus tenu pour suivi */
+const SILENT_AFTER_MS = 5 * 60_000;
 
 interface CheckRow {
   rank: number;
@@ -84,6 +93,10 @@ interface Memory {
   resumeRetryAt: number;
   /** Escaliers dont le dernier envoi a échoué, et le nombre de reprises déjà faites */
   dirty: Map<string, number>;
+  /** Reprises en file : une seule à la fois par escalier */
+  busy: Set<string>;
+  /** Annonces qui n'ont pas pu être remises : escalier → abonnés à qui elle reste due */
+  owed: Map<string, Set<string>>;
 }
 const globalRef = globalThis as unknown as { __alertDeskStairs?: Memory };
 const memory = (): Memory =>
@@ -97,6 +110,8 @@ const memory = (): Memory =>
     resuming: null,
     resumeRetryAt: 0,
     dirty: new Map(),
+    busy: new Set(),
+    owed: new Map(),
   });
 
 const allowedEmails = () =>
@@ -135,6 +150,8 @@ async function quoteContract(
   stage: string,
   now: number
 ): Promise<{ contract: ContractRow | null; bid: number | null }> {
+  // Le contrat se choisit à l'annonce. Plus tard, son prix d'entrée serait inventé après coup.
+  if (!current && stage !== "FORMING" && stage !== "TRIGGERED") return { contract: null, bid: null };
   try {
     const chain = await ruleChain(symbol, direction, now, current?.expiry);
     if (!chain) return { contract: current, bid: null };
@@ -191,7 +208,11 @@ export function viewOf(row: Row): StairView {
   };
 }
 
-/** Écrit la marche en base. Rend la ligne à jour, ou null si l'événement n'apporte rien. */
+/**
+ * Écrit la marche en base. Rend la ligne à jour, ou null si l'événement
+ * n'apporte rien. Chaque suite porte son franchissement : s'il manque en base
+ * (une écriture a pu échouer), il est écrit ici plutôt que de figer l'escalier.
+ */
 async function persist(e: StairEvent): Promise<Row | null> {
   const identity = {
     id: e.id,
@@ -210,25 +231,30 @@ async function persist(e: StairEvent): Promise<Row | null> {
       data: { ...identity, stage: "FORMING", formingAt: new Date(e.at), formingPrice: e.price.toFixed(6) },
     });
   }
+  const crossing =
+    e.triggeredAt !== undefined && e.triggerPrice !== undefined
+      ? { triggeredAt: new Date(e.triggeredAt), triggerPrice: e.triggerPrice.toFixed(6) }
+      : null;
   if (e.stage === "TRIGGERED") {
-    if (existing?.triggeredAt) return null;
-    const data = { stage: "TRIGGERED", triggeredAt: new Date(e.at), triggerPrice: e.price.toFixed(6) };
+    if (existing?.triggeredAt || !crossing) return null;
+    const data = { stage: "TRIGGERED", ...crossing };
     return existing
       ? prisma.stairEvent.update({ where: { id: e.id }, data })
       : prisma.stairEvent.create({ data: { ...identity, ...data } });
   }
-  // Suite d'un escalier : elle doit se rapporter au franchissement qui est écrit, pas à un autre
-  if (!existing) return null;
-  const sameCrossing = (existing.triggeredAt?.getTime() ?? null) === (e.triggeredAt ?? null);
-  if (!sameCrossing) return null;
+  // Suite d'un escalier : elle se rapporte au franchissement écrit, jamais à un autre
+  if (existing?.triggeredAt && existing.triggeredAt.getTime() !== e.triggeredAt) return null;
+  const missing = !existing?.triggeredAt && crossing ? crossing : {};
   if (e.stage === "CLOSED") {
+    // Jamais écrit : jamais annoncé, rien à clore
+    if (!existing) return null;
     return prisma.stairEvent.update({
       where: { id: e.id },
-      data: { stage: "CLOSED", closedReason: e.reason ?? null },
+      data: { ...missing, stage: "CLOSED", closedReason: e.reason ?? null },
     });
   }
-  if (!existing.triggeredAt || e.check === undefined) return null;
-  const checks = existing.checks as unknown as CheckRow[];
+  if (!crossing || e.check === undefined) return null;
+  const checks = (existing?.checks ?? []) as unknown as CheckRow[];
   if (checks.some((c) => c.rank === e.check)) return null;
   const next: CheckRow[] = [
     ...checks,
@@ -241,14 +267,15 @@ async function persist(e: StairEvent): Promise<Row | null> {
       ...(e.early ? { early: true } : {}),
     },
   ];
-  return prisma.stairEvent.update({
-    where: { id: e.id },
-    data: {
-      stage: e.stage,
-      checks: next as unknown as Prisma.InputJsonValue,
-      held: e.final ? e.stage === "HELD" : null,
-    },
-  });
+  const data = {
+    ...missing,
+    stage: e.stage,
+    checks: next as unknown as Prisma.InputJsonValue,
+    held: e.final ? e.stage === "HELD" : null,
+  };
+  return existing
+    ? prisma.stairEvent.update({ where: { id: e.id }, data })
+    : prisma.stairEvent.create({ data: { ...identity, ...data } });
 }
 
 /**
@@ -281,21 +308,54 @@ async function stairTargets(): Promise<Map<string, string>> {
   return targets;
 }
 
+/** Nouveaux messages déjà reçus ce jour-là, par abonné. */
+async function sentCounts(day: string): Promise<Map<string, number>> {
+  const rows = await prisma.stairEvent.findMany({ where: { day }, select: { messages: true } });
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    for (const userId of Object.keys(row.messages as Record<string, string>)) {
+      counts.set(userId, (counts.get(userId) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 /**
- * Abonnés que l'escalier sert EN CE MOMENT : pour eux seulement, le radar et
- * les Opportunités se taisent sur Discord (Telegram n'est jamais concerné).
- * Vide si l'escalier est coupé ou ne reçoit plus de cours en direct.
+ * Abonnés à qui l'escalier peut encore parler de CE titre : pour eux seulement,
+ * le radar et les Opportunités se taisent sur Discord pour ce titre (Telegram
+ * n'est jamais concerné). Vide si l'escalier est coupé, s'il ne suit pas le
+ * titre, s'il n'y a plus rien à annoncer dessus aujourd'hui ou plus de cours
+ * depuis 5 minutes ; un abonné arrivé au plafond de messages n'en fait plus partie.
  */
-export async function stairAudience(now: number): Promise<Set<string>> {
-  if (!stairsSpeaking(now)) return new Set();
-  return new Set((await stairTargets()).keys());
+export async function stairAudience(symbol: string, now: number): Promise<Set<string>> {
+  if (!stairsEnabled() || !memory().machine.live(symbol, now, SILENT_AFTER_MS)) return new Set();
+  const [targets, counts] = await Promise.all([stairTargets(), sentCounts(nyDay(now))]);
+  return new Set([...targets.keys()].filter((id) => (counts.get(id) ?? 0) < MAX_NEW_MESSAGES_PER_DAY));
+}
+
+/** Titres sur lesquels il reste un escalier à annoncer ou à suivre en ce moment. */
+export function stairsFollowed(now: number): string[] {
+  const machine = memory().machine;
+  return STAIR_SYMBOLS.filter((symbol) => machine.live(symbol, now, SILENT_AFTER_MS));
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Trois essais pour une écriture en base : une coupure brève ne doit pas figer un escalier. */
+async function retried<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await sleep(300 * attempt);
+    }
+  }
+}
+
 /**
  * Jusqu'à trois essais. Un 429 attend le délai demandé par Discord ; une issue
- * inconnue n'est retentée que pour une réécriture, qui ne peut pas faire de doublon.
+ * inconnue n'est retentée sur-le-champ que pour une réécriture, qui ne peut pas faire de doublon.
  */
 async function patiently<T extends SendResult>(send: () => Promise<T>, idempotent: boolean): Promise<T> {
   let result = await send();
@@ -309,14 +369,17 @@ async function patiently<T extends SendResult>(send: () => Promise<T>, idempoten
 
 /**
  * Crée ou réécrit le message de l'escalier chez chaque abonné. Un message n'est
- * CRÉÉ qu'à l'annonce (en formation, déclenché) ou pour remplacer celui qui a
- * disparu ; la suite ne fait que le réécrire. `complete` : false s'il reste un
- * envoi à reprendre.
+ * CRÉÉ qu'à l'annonce (en formation, déclenché), pour remplacer celui qui a
+ * disparu, ou parce que l'annonce n'a pas pu être remise et reste due ; la
+ * suite ne fait que le réécrire. `complete` : false s'il reste un envoi à reprendre.
  */
 async function deliver(row: Row): Promise<{ row: Row; complete: boolean }> {
+  const m = memory();
   const text = stairMessage(viewOf(row));
   const targets = await stairTargets();
   const messages = { ...(row.messages as Record<string, string>) };
+  const announcing = row.stage === "FORMING" || row.stage === "TRIGGERED";
+  let counts: Map<string, number> | null = null;
   let changed = false;
   let complete = true;
   for (const [userId, webhook] of targets) {
@@ -331,18 +394,23 @@ async function deliver(row: Row): Promise<{ row: Row; complete: boolean }> {
       // Message supprimé, ou salon changé depuis : on repart d'un message neuf
       delete messages[userId];
       changed = true;
-    } else {
-      if (row.stage !== "FORMING" && row.stage !== "TRIGGERED") continue;
-      const today = await prisma.stairEvent.findMany({ where: { day: row.day }, select: { messages: true } });
-      const sent = today.filter((r) => userId in (r.messages as Record<string, string>)).length;
-      if (sent >= MAX_NEW_MESSAGES_PER_DAY) continue;
+    } else if (!m.owed.get(row.id)?.has(userId)) {
+      if (!announcing) continue;
+      counts ??= await sentCounts(row.day);
+      if ((counts.get(userId) ?? 0) >= MAX_NEW_MESSAGES_PER_DAY) continue;
     }
     const posted = await patiently(() => postDiscordMessage(webhook, text), false);
-    if (posted.ok && posted.messageId) {
-      messages[userId] = posted.messageId;
-      changed = true;
-    } else if (!posted.uncertain) {
-      // Issue inconnue : le message a pu partir, on ne le renvoie pas
+    if (posted.ok) {
+      m.owed.get(row.id)?.delete(userId);
+      if (posted.messageId) {
+        messages[userId] = posted.messageId;
+        changed = true;
+      }
+    } else {
+      // L'annonce reste due et sera reprise, issue inconnue comprise : pendant que le
+      // radar se tait, un doublon vaut mieux qu'une annonce perdue.
+      if (!m.owed.has(row.id)) m.owed.set(row.id, new Set());
+      m.owed.get(row.id)!.add(userId);
       complete = false;
     }
   }
@@ -359,51 +427,68 @@ async function send(row: Row): Promise<Row> {
   return result.row;
 }
 
-async function handle(e: StairEvent): Promise<void> {
-  const persisted = await persist(e);
-  if (!persisted) return;
-  let row = persisted;
-  const now = Date.now();
-  const announced = Object.keys(row.messages as Record<string, string>).length > 0;
-  // Déjà annoncé : le nouvel état part tout de suite, la prime suit
-  if (announced) row = await send(row);
-  if (e.stage === "CLOSED") return;
-  const stage = e.check ? `${e.stage}:${e.check}` : e.stage;
-  const current = row.contract as unknown as ContractRow | null;
-  const quoted = await within(quoteContract(e.symbol, e.direction, current, stage, now), QUOTE_WAIT_MS, {
-    contract: current,
-    bid: null,
-  });
-  const data: Prisma.StairEventUpdateInput = {};
-  if (quoted.contract && quoted.contract !== current) data.contract = quoted.contract as unknown as Prisma.InputJsonValue;
-  if (e.check !== undefined && quoted.bid !== null) {
-    const checks = (row.checks as unknown as CheckRow[]).map((c) =>
-      c.rank === e.check ? { ...c, optionBid: quoted.bid } : c
-    );
-    data.checks = checks as unknown as Prisma.InputJsonValue;
-  }
-  const requoted = Object.keys(data).length > 0;
-  if (requoted) row = await prisma.stairEvent.update({ where: { id: row.id }, data });
-  if (!announced || requoted) row = await send(row);
-
-  if (e.stage === "TRIGGERED") {
-    // Mesure commune : entrée à la bougie suivante, comme toute cassure
-    await registerSignal(
+/**
+ * Inscription du franchissement au laboratoire (mesure commune : entrée à la
+ * bougie suivante, comme toute cassure). Lancée dès qu'il est écrit, sans
+ * retarder l'annonce ni dépendre d'elle ; un second essai en cas d'échec.
+ */
+function registerCrossing(e: StairEvent, formed: boolean, detectedAt: number): Promise<void> {
+  const once = async () =>
+    registerSignal(
       {
         source: "OPPORTUNITY",
         signalId: e.id,
         symbol: e.symbol,
         strategyKey: e.kind === "OPENING" ? "escalier_ouverture" : "escalier_veille",
         strategyVersion: VERSION,
-        detectedAt: now,
+        detectedAt,
         direction: e.direction,
         entry: { kind: "next_open" },
         costBps: DEFAULT_COST_BPS,
-        context: { level: e.level, tickAt: e.at, formed: row.formingAt !== null },
+        context: { level: e.level, tickAt: e.at, formed },
       },
       await spyDailyBars().catch(() => null),
       { horizons: ["15m", "1h"] }
-    ).catch(() => console.warn("[escalier] inscription au laboratoire impossible", e.id));
+    );
+  return once()
+    .catch(() => sleep(2_000).then(once))
+    .then(
+      () => undefined,
+      () => console.error("[escalier] inscription au laboratoire impossible", e.id)
+    );
+}
+
+async function handle(e: StairEvent): Promise<void> {
+  const persisted = await retried(() => persist(e));
+  if (!persisted) return;
+  let row = persisted;
+  const now = Date.now();
+  const lab = e.stage === "TRIGGERED" ? registerCrossing(e, row.formingAt !== null, now) : null;
+  try {
+    const announced = Object.keys(row.messages as Record<string, string>).length > 0;
+    // Déjà annoncé : le nouvel état part tout de suite, la prime suit
+    if (announced) row = await send(row);
+    if (e.stage === "CLOSED") return;
+
+    const stage = e.check ? `${e.stage}:${e.check}` : e.stage;
+    const current = row.contract as unknown as ContractRow | null;
+    const quoted = await within(quoteContract(e.symbol, e.direction, current, stage, now), QUOTE_WAIT_MS, {
+      contract: current,
+      bid: null,
+    });
+    const data: Prisma.StairEventUpdateInput = {};
+    if (quoted.contract && quoted.contract !== current) data.contract = quoted.contract as unknown as Prisma.InputJsonValue;
+    if (e.check !== undefined && quoted.bid !== null) {
+      const checks = (row.checks as unknown as CheckRow[]).map((c) =>
+        c.rank === e.check ? { ...c, optionBid: quoted.bid } : c
+      );
+      data.checks = checks as unknown as Prisma.InputJsonValue;
+    }
+    const requoted = Object.keys(data).length > 0;
+    if (requoted) row = await prisma.stairEvent.update({ where: { id: row.id }, data });
+    if (!announced || requoted) row = await send(row);
+  } finally {
+    await lab;
   }
 }
 
@@ -464,15 +549,23 @@ export function stairsTick(now: number): void {
   const m = memory();
   for (const e of m.machine.flush(now)) enqueue(e.id, () => handle(e));
   for (const [id, tries] of m.dirty) {
+    // Une reprise à la fois : pendant une panne, la file ne grossit pas
+    if (m.busy.has(id)) continue;
     if (tries >= MAX_REDELIVERIES) {
       m.dirty.delete(id);
-      console.warn("[escalier] message Discord non mis à jour, abandon", id);
+      m.owed.delete(id);
+      console.warn("[escalier] message Discord non remis, abandon", id);
       continue;
     }
     m.dirty.set(id, tries + 1);
+    m.busy.add(id);
     enqueue(id, async () => {
-      const row = await prisma.stairEvent.findUnique({ where: { id } });
-      if (row) await send(row);
+      try {
+        const row = await prisma.stairEvent.findUnique({ where: { id } });
+        if (row) await send(row);
+      } finally {
+        m.busy.delete(id);
+      }
     });
   }
 }
@@ -502,7 +595,6 @@ export function observeStair(q: Quote): void {
     loadPreviousDay(q.symbol, nyDay(now), now);
   }
   if (!prepared || !usable(q, now)) return;
-  noteStairTick(now);
   startTimer();
   for (const e of memory().machine.observe({ symbol: q.symbol, price: q.last, ts: q.ts })) {
     enqueue(e.id, () => handle(e));

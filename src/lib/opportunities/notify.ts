@@ -110,12 +110,12 @@ export async function sendBreakout(
 ): Promise<void> {
   const row = await prisma.opportunity.findUnique({
     where: { id: opportunityId },
-    select: { userId: true },
+    select: { userId: true, symbol: true },
   });
   if (!row || row.userId !== null) return;
-  // Escalier en marche : c'est lui qui annonce les cassures sur Discord à ses
-  // abonnés (un message, réécrit). Telegram n'est pas concerné.
-  const served = await stairAudience(Date.now()).catch(() => new Set<string>());
+  // Titre suivi par l'escalier : c'est lui qui en annonce les cassures sur
+  // Discord à ses abonnés (un message, réécrit). Telegram n'est pas concerné.
+  const served = await stairAudience(row.symbol, Date.now()).catch(() => new Set<string>());
   const results = await Promise.allSettled(
     subscribers.map(async (sub) => {
       const wanted: Channel[] = [];

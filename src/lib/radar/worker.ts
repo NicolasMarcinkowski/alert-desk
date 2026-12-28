@@ -67,9 +67,10 @@ async function record(
   const analysis = await explain(symbol, event);
   if (analysis)
     await prisma.radarSignal.update({ where: { id }, data: { analysis } });
-  // Escalier en marche : c'est lui qui parle sur Discord à ses abonnés. Pour
-  // eux le radar se tait sur ce canal, et continue de détecter et de mesurer.
-  const served = await stairAudience(Date.now()).catch(() => new Set<string>());
+  // Titre suivi par l'escalier : c'est lui qui en parle sur Discord à ses
+  // abonnés. Pour eux le radar se tait sur ce canal et ce titre, et continue
+  // de détecter et de mesurer.
+  const served = await stairAudience(symbol, Date.now()).catch(() => new Set<string>());
   const subscribers = (await prisma.radarSubscription.findMany({
     where: {
       user: {

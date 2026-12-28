@@ -68,8 +68,9 @@ export interface StairEvent {
   stage: Stage;
   price: number;
   at: number;
-  /** Instant du franchissement auquel se rapportent HELD, FAILED et CLOSED après déclenchement */
+  /** Franchissement auquel se rapportent TRIGGERED, HELD, FAILED et CLOSED après déclenchement */
   triggeredAt?: number;
+  triggerPrice?: number;
   /** Rang du constat (1, 2…) et minutes écoulées depuis le franchissement, pour HELD et FAILED */
   check?: number;
   afterMinutes?: number;
@@ -90,6 +91,7 @@ interface Stair {
   level: number;
   formed: boolean;
   triggeredAt: number | null;
+  triggerPrice: number | null;
   checksDone: number;
   done: boolean;
 }
@@ -159,6 +161,22 @@ export class StairMachine {
     for (const id of ids) this.blocked.add(id);
   }
 
+  /**
+   * Reste-t-il sur ce titre un escalier à annoncer ou à suivre aujourd'hui, avec
+   * un cours reçu depuis moins de `maxSilenceMs` ? Faux tant que rien n'est armé
+   * (avant la fin de l'ouverture sans extrêmes de la veille, séance prise en
+   * route, ouverture incomplète) et quand tous les escaliers du titre sont finis.
+   */
+  live(symbol: string, now: number, maxSilenceMs: number): boolean {
+    const tape = this.tapes.get(symbol);
+    return (
+      !!tape &&
+      tape.day === this.clock.day(now) &&
+      now - tape.lastTs <= maxSilenceMs &&
+      tape.stairs.some((s) => !s.done)
+    );
+  }
+
   /** Mouvement typique sur 5 minutes : médiane des 20 fenêtres précédentes (les 5 dernières minutes exclues). */
   private typical(tape: Tape, minute: number): number | null {
     if (tape.typical.minute === minute) return tape.typical.value;
@@ -185,7 +203,7 @@ export class StairMachine {
 
   private add(tape: Tape, symbol: string, kind: LevelKind, direction: 1 | -1, level: number): void {
     if (this.has(tape, kind, direction) || this.blocked.has(stairId(tape.day, symbol, kind, direction))) return;
-    tape.stairs.push({ kind, direction, level, formed: false, triggeredAt: null, checksDone: 0, done: false });
+    tape.stairs.push({ kind, direction, level, formed: false, triggeredAt: null, triggerPrice: null, checksDone: 0, done: false });
   }
 
   private arm(tape: Tape, symbol: string, minute: number, price: number): void {
@@ -224,7 +242,9 @@ export class StairMachine {
       stage,
       price,
       at,
-      ...(s.triggeredAt !== null ? { triggeredAt: s.triggeredAt } : {}),
+      ...(s.triggeredAt !== null && s.triggerPrice !== null
+        ? { triggeredAt: s.triggeredAt, triggerPrice: s.triggerPrice }
+        : {}),
       ...extra,
     };
   }
@@ -293,6 +313,7 @@ export class StairMachine {
             continue;
           }
           s.triggeredAt = ts;
+          s.triggerPrice = price;
           events.push(this.event(symbol, tape, s, "TRIGGERED", price, ts));
           continue;
         }
