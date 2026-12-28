@@ -8,6 +8,7 @@ CREATE TABLE "app"."stair_events" (
     "direction" INTEGER NOT NULL,
     "level" DECIMAL(18,6) NOT NULL,
     "stage" TEXT NOT NULL,
+    "closed_reason" TEXT,
     "forming_at" TIMESTAMP(3),
     "forming_price" DECIMAL(18,6),
     "triggered_at" TIMESTAMP(3),

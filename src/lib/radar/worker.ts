@@ -24,32 +24,8 @@ import { explain } from "./analysis";
 import { headlines, prices } from "./sources";
 import { rememberHeadlines } from "./news-cache";
 import { radarMessage } from "./message";
-import { contractIdea, ideaExpiry, type ContractIdea } from "@/lib/options/contract-idea";
-import { fetchOptionsChain } from "@/lib/marketdata/options-chain";
-import { nyDay } from "@/lib/marketdata/ny-time";
-import { stairsEnabled } from "@/lib/stairs/worker";
-
-/** Contrat de la règle pour ce signal, lu dans la chaîne Yahoo (primes différées) ; null si elle manque. */
-async function ideaFor(symbol: string, direction: number, now: number): Promise<ContractIdea | null> {
-  try {
-    const nearest = await fetchOptionsChain(symbol);
-    if (!nearest) return null;
-    const epoch = ideaExpiry(nearest.expirations ?? [], nyDay(now));
-    if (epoch === null) return null;
-    const expiry = new Date(epoch * 1000).toISOString().slice(0, 10);
-    const chain = nearest.expiry === expiry ? nearest : await fetchOptionsChain(symbol, epoch);
-    if (!chain) return null;
-    const legs = (direction > 0 ? chain.calls : chain.puts).map((l) => ({
-      contract: l.standardContract || undefined,
-      strike: l.strike,
-      bid: l.bid,
-      ask: l.ask,
-    }));
-    return contractIdea({ direction, spot: chain.spot, expiry: chain.expiry, legs, now });
-  } catch {
-    return null;
-  }
-}
+import { quoteIdea } from "@/lib/options/contract-quote";
+import { stairAudience } from "@/lib/stairs/worker";
 
 async function record(
   symbol: string,
@@ -91,10 +67,10 @@ async function record(
   const analysis = await explain(symbol, event);
   if (analysis)
     await prisma.radarSignal.update({ where: { id }, data: { analysis } });
-  // Escalier actif : c'est lui qui parle sur Discord. Le radar continue de
-  // détecter et de mesurer, sans message.
-  if (stairsEnabled()) return;
-  const subscribers = await prisma.radarSubscription.findMany({
+  // Escalier en marche : c'est lui qui parle sur Discord à ses abonnés. Pour
+  // eux le radar se tait sur ce canal, et continue de détecter et de mesurer.
+  const served = await stairAudience(Date.now()).catch(() => new Set<string>());
+  const subscribers = (await prisma.radarSubscription.findMany({
     where: {
       user: {
         email: {
@@ -106,7 +82,9 @@ async function record(
         },
       },
     },
-  });
+  }))
+    .map((sub) => (served.has(sub.userId) ? { ...sub, discord: false } : sub))
+    .filter((sub) => sub.telegram || sub.discord);
   // Message court, au format d'un appel d'option. Tout le texte vient de
   // l'app (ni titre de presse ni réponse de modèle) : rien à neutraliser.
   const text = radarMessage({
@@ -117,7 +95,7 @@ async function record(
     price: event.price,
     volume: event.volume,
     invalid,
-    contract: subscribers.length > 0 ? await ideaFor(symbol, event.direction, Date.now()) : null,
+    contract: subscribers.length > 0 ? await quoteIdea(symbol, event.direction, Date.now()) : null,
   });
   await Promise.all(
     subscribers.map(async (sub) => {

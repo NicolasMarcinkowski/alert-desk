@@ -1429,8 +1429,10 @@ model StairEvent {
   kind         String
   direction    Int
   level        Decimal   @db.Decimal(18, 6)
-  /// Dernière marche atteinte : "FORMING" | "TRIGGERED" | "HELD" | "FAILED"
+  /// Dernière marche atteinte : "FORMING" | "TRIGGERED" | "HELD" | "FAILED" | "CLOSED"
   stage        String
+  /// Arrêt sans verdict (CLOSED) : "unseen" | "stale" | "untriggered"
+  closedReason String?   @map("closed_reason")
   formingAt    DateTime? @map("forming_at")
   formingPrice Decimal?  @map("forming_price") @db.Decimal(18, 6)
   triggeredAt  DateTime? @map("triggered_at")

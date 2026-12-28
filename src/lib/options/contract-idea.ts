@@ -72,6 +72,36 @@ export function moveForMultiple(input: {
   return (bound / spot - 1) * 100;
 }
 
+/** Mouvements nécessaires pour chaque multiple de la règle, à la prime et au cours donnés. */
+function movesFor(input: {
+  right: "CALL" | "PUT";
+  spot: number;
+  strike: number;
+  expiry: string;
+  premium: number;
+  now: number;
+}): ContractIdea["moves"] {
+  // Clôture du jour d'échéance, 16 h à New York (21 h UTC à une heure près : sans effet ici)
+  const years = Math.max(Date.parse(`${input.expiry}T21:00:00Z`) - input.now, HOUR_MS) / YEAR_MS;
+  const iv = impliedVol(input.premium, input.spot, input.strike, years, 0, input.right === "CALL");
+  return INTRADAY_CONTRACT.multiples.map((multiple) => ({
+    multiple,
+    pct:
+      iv === null
+        ? null
+        : moveForMultiple({
+            right: input.right,
+            spot: input.spot,
+            strike: input.strike,
+            years,
+            iv,
+            premium: input.premium,
+            multiple,
+            afterYears: (INTRADAY_CONTRACT.horizonHours * HOUR_MS) / YEAR_MS,
+          }),
+  }));
+}
+
 /**
  * Le contrat de la règle pour ce signal, ou null si la chaîne ne permet pas
  * de le coter (pas de prix vendeur, échéance ou rang absent).
@@ -88,30 +118,12 @@ export function contractIdea(input: {
   const right = input.direction > 0 ? "CALL" : "PUT";
   const leg = pickLeg(input.legs, input.spot, right, INTRADAY_CONTRACT.moneyness);
   if (!leg || leg.ask === null || leg.ask <= 0) return null;
-  // Clôture du jour d'échéance, 16 h à New York (21 h UTC à une heure près : sans effet ici)
-  const years = Math.max(Date.parse(`${input.expiry}T21:00:00Z`) - input.now, HOUR_MS) / YEAR_MS;
-  const iv = impliedVol(leg.ask, input.spot, leg.strike, years, 0, right === "CALL");
   return {
     right,
     expiry: input.expiry,
     strike: leg.strike,
     ask: leg.ask,
-    moves: INTRADAY_CONTRACT.multiples.map((multiple) => ({
-      multiple,
-      pct:
-        iv === null
-          ? null
-          : moveForMultiple({
-              right,
-              spot: input.spot,
-              strike: leg.strike,
-              years,
-              iv,
-              premium: leg.ask!,
-              multiple,
-              afterYears: (INTRADAY_CONTRACT.horizonHours * HOUR_MS) / YEAR_MS,
-            }),
-    })),
+    moves: movesFor({ right, spot: input.spot, strike: leg.strike, expiry: input.expiry, premium: leg.ask, now: input.now }),
   };
 }
 
@@ -124,27 +136,10 @@ export function repricedIdea(
   idea: ContractIdea,
   quote: { spot: number; ask: number; now: number }
 ): ContractIdea {
-  const years = Math.max(Date.parse(`${idea.expiry}T21:00:00Z`) - quote.now, HOUR_MS) / YEAR_MS;
-  const iv = impliedVol(quote.ask, quote.spot, idea.strike, years, 0, idea.right === "CALL");
   return {
     ...idea,
     ask: quote.ask,
-    moves: INTRADAY_CONTRACT.multiples.map((multiple) => ({
-      multiple,
-      pct:
-        iv === null
-          ? null
-          : moveForMultiple({
-              right: idea.right,
-              spot: quote.spot,
-              strike: idea.strike,
-              years,
-              iv,
-              premium: quote.ask,
-              multiple,
-              afterYears: (INTRADAY_CONTRACT.horizonHours * HOUR_MS) / YEAR_MS,
-            }),
-    })),
+    moves: movesFor({ right: idea.right, spot: quote.spot, strike: idea.strike, expiry: idea.expiry, premium: quote.ask, now: quote.now }),
   };
 }
 

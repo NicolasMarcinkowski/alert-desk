@@ -1,11 +1,11 @@
 /**
  * Escalier intraday — texte du message (PUR). Un seul message par escalier,
  * réécrit à chaque marche : l'état et le contrat en tête, la raison, ce qu'il
- * faudrait pour un multiple, puis une ligne par contrôle.
+ * faudrait pour un multiple, puis une ligne par constat.
  */
 
 import { contractLabel, movesLabel, type ContractIdea } from "@/lib/options/contract-idea";
-import type { LevelKind, Stage } from "./machine";
+import type { CloseReason, LevelKind, Stage } from "./machine";
 
 export interface StairView {
   symbol: string;
@@ -16,7 +16,9 @@ export interface StairView {
   /** Cours à la formation et au franchissement, quand ces marches ont eu lieu */
   formingPrice: number | null;
   triggerPrice: number | null;
-  checks: { afterMinutes: number; held: boolean; price: number; optionBid?: number | null }[];
+  checks: { afterMinutes: number; held: boolean; price: number; early?: boolean; optionBid?: number | null }[];
+  /** Pourquoi l'escalier s'est arrêté sans verdict (état CLOSED) ; « interrupted » : l'app a redémarré */
+  closedReason: CloseReason | "interrupted" | null;
   /** Contrat proposé ; `live` : prime reçue en direct (passerelle IBKR), sinon différée de 15 min */
   contract: (ContractIdea & { live: boolean }) | null;
 }
@@ -29,6 +31,14 @@ const STATUS: Record<Stage, string> = {
   TRIGGERED: "DÉCLENCHÉ",
   HELD: "TIENT",
   FAILED: "ÉCHOUÉ",
+  CLOSED: "SANS SUITE",
+};
+
+const CLOSED: Record<CloseReason | "interrupted", string> = {
+  unseen: "Franchissement non constaté : le flux de cours a sauté à ce moment-là.",
+  stale: "Suivi interrompu : plus de cours récent à l'heure du constat.",
+  untriggered: "Niveau non franchi avant la dernière heure de séance.",
+  interrupted: "Suivi interrompu : l'app a redémarré, la suite n'a pas été observée.",
 };
 
 function levelName(kind: LevelKind, direction: 1 | -1): string {
@@ -42,24 +52,32 @@ export function stairMessage(v: StairView): string {
     ? `${contractLabel(symbol, contract)}${contract.live ? "" : " (~15 min)"}`
     : `${symbol} (contrat non coté)`;
   const name = `${levelName(v.kind, v.direction)} (${fr(v.level)})`;
+  const side = v.direction > 0 ? "sous" : "au-dessus de";
+  const sideOfLevel = v.direction > 0 ? "sous le niveau" : "au-dessus du niveau";
   const reason =
     v.triggerPrice === null
       ? `${symbol} approche ${name.replace(/^le /, "du ")}, cours ${fr(v.formingPrice ?? v.level)}`
       : `${symbol} casse ${name} à ${fr(v.triggerPrice)}`;
   const moves = contract ? movesLabel(symbol, contract.moves) : "";
   const invalid =
-    v.triggerPrice === null
-      ? ""
-      : `invalide si ${symbol} repasse ${v.direction > 0 ? "sous" : "au-dessus de"} ${fr(v.level)}`;
+    v.triggerPrice === null ? "" : `échec si une minute finit ${side} ${fr(v.level)}`;
   const third = [moves, invalid].filter(Boolean).join(" · ");
   const checks = v.checks.map((c) => {
     const option =
       contract && c.optionBid
         ? ` · option ${c.optionBid.toFixed(2)}, soit ×${fr(c.optionBid / contract.ask)}`
         : "";
-    return `+${c.afterMinutes} min : ${c.held ? "tient" : "échoué"} (${fr(c.price)})${option}`;
+    const verdict = c.held ? "tient" : c.early ? `échoué, une minute a fini ${sideOfLevel}` : "échoué";
+    return `+${c.afterMinutes} min : ${verdict} (${fr(c.price)})${option}`;
   });
-  return [`${STATUS[v.stage]} · ${head} · à l'essai`, reason, third ? third.charAt(0).toUpperCase() + third.slice(1) : "", ...checks]
+  const closed = v.stage === "CLOSED" && v.closedReason ? [CLOSED[v.closedReason]] : [];
+  return [
+    `${STATUS[v.stage]} · ${head} · à l'essai`,
+    reason,
+    third ? third.charAt(0).toUpperCase() + third.slice(1) : "",
+    ...checks,
+    ...closed,
+  ]
     .filter(Boolean)
     .join("\n");
 }

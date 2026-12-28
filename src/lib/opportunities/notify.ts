@@ -16,6 +16,7 @@ import { prisma } from "@/lib/db/client";
 import { sendDiscord } from "@/lib/notify/discord";
 import { userChannels } from "@/lib/notify/dispatch";
 import { sendTelegram } from "@/lib/notify/telegram";
+import { stairAudience } from "@/lib/stairs/worker";
 import {
   afterAttempt,
   channelDelays,
@@ -112,11 +113,14 @@ export async function sendBreakout(
     select: { userId: true },
   });
   if (!row || row.userId !== null) return;
+  // Escalier en marche : c'est lui qui annonce les cassures sur Discord à ses
+  // abonnés (un message, réécrit). Telegram n'est pas concerné.
+  const served = await stairAudience(Date.now()).catch(() => new Set<string>());
   const results = await Promise.allSettled(
     subscribers.map(async (sub) => {
       const wanted: Channel[] = [];
       if (sub.opportunityTelegram) wanted.push("telegram");
-      if (sub.opportunityDiscord) wanted.push("discord");
+      if (sub.opportunityDiscord && !served.has(sub.id)) wanted.push("discord");
       const channels = await userChannels(sub.id, "opportunities");
       const off = await discordOff(sub.id);
       return Promise.allSettled(
