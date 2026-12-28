@@ -14,12 +14,18 @@
  * Exécutions MANUAL : pas de P&L broker — il est calculé en méthode PRU
  * moyen et matérialisé dans fifoPnlRealized (recalculé, ou remis à null si
  * le fill n'est plus réducteur après une suppression/insertion antidatée).
+ *
+ * Position antérieure à l'historique importé : la quantité détenue avant le
+ * premier fill connu vient du plus ancien relevé de positions. Le trip part de
+ * cette quantité (sens compris) et porte `openedBeforeHistory` — sinon la
+ * première vente d'un titre déjà détenu ouvrait un faux trade SHORT.
  */
 
 import { prisma } from "@/lib/db/client";
 import { Prisma } from "@/generated/prisma";
 import { nextAvgCost } from "./avg-cost";
 import { inheritAnnotations } from "./annotations";
+import { segmentTrips } from "./trip-segments";
 
 const D = Prisma.Decimal;
 type Decimal = InstanceType<typeof D>;
@@ -35,28 +41,48 @@ interface TripDraft {
   commissions: Decimal;
   allClosesConfirmed: boolean;
   hasFifo: boolean;
+  openedBeforeHistory: boolean;
   executionIds: string[];
 }
 
-function newTripDraft(
-  openKey: string,
-  direction: "LONG" | "SHORT",
-  openedAt: Date,
-  maxQuantity: Decimal
-): TripDraft {
-  return {
-    openExecutionKey: openKey,
-    direction,
-    openedAt,
-    closedAt: null,
-    maxQuantity,
-    realizedPnl: new D(0),
-    realizedPnlBase: new D(0),
-    commissions: new D(0),
-    allClosesConfirmed: true,
-    hasFifo: false,
-    executionIds: [],
-  };
+const signedQuantity = (e: { side: "BUY" | "SELL"; quantity: Decimal }) =>
+  e.side === "BUY" ? new D(e.quantity) : new D(e.quantity).neg();
+
+/**
+ * Quantité détenue avant le premier fill connu, par instrument : plus ancien
+ * relevé de positions moins les fills jusqu'à sa date. Vide pour un compte
+ * sans relevé (saisie manuelle) : tout part alors de zéro.
+ */
+async function quantitiesBeforeHistory(
+  accountDbId: string,
+  executions: {
+    instrumentId: string;
+    side: "BUY" | "SELL";
+    quantity: Decimal;
+    tradeDate: Date;
+  }[]
+): Promise<Map<string, Decimal>> {
+  const held = new Map<string, Decimal>();
+  const earliest = await prisma.positionSnapshot.findFirst({
+    where: { brokerAccountId: accountDbId },
+    orderBy: { date: "asc" },
+    select: { date: true },
+  });
+  if (!earliest) return held;
+
+  const rows = await prisma.positionSnapshot.findMany({
+    where: { brokerAccountId: accountDbId, date: earliest.date },
+    select: { instrumentId: true, quantity: true },
+  });
+  for (const r of rows) held.set(r.instrumentId, new D(r.quantity));
+  for (const e of executions) {
+    if (e.tradeDate.getTime() > earliest.date.getTime()) continue;
+    held.set(
+      e.instrumentId,
+      (held.get(e.instrumentId) ?? new D(0)).minus(signedQuantity(e))
+    );
+  }
+  return held;
 }
 
 /**
@@ -84,20 +110,43 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
   const previousTrip = new Map(allExecutions.map((e) => [e.id, e.roundTripId]));
   // Ancien trip → premier trip qui reprend une de ses exécutions
   const heirs = new Map<string, string>();
+  const heldBefore = await quantitiesBeforeHistory(accountDbId, allExecutions);
 
   for (const [instrumentId, executions] of byInstrument) {
-    const trips: TripDraft[] = [];
-    let current: TripDraft | null = null;
-    let runningQty = new D(0);
+    // Quel fill appartient à quel trip : décidé par les seules quantités
+    const { trips: segments, placements } = segmentTrips(
+      executions.map((e) => ({
+        id: e.id,
+        dedupeKey: e.dedupeKey,
+        side: e.side,
+        quantity: new D(e.quantity).toFixed(4),
+        tradeTime: e.tradeTime,
+      })),
+      (heldBefore.get(instrumentId) ?? new D(0)).toFixed(4)
+    );
+    const trips: TripDraft[] = segments.map((s) => ({
+      openExecutionKey: s.openExecutionKey,
+      direction: s.direction,
+      openedAt: s.openedAt,
+      closedAt: s.closedAt,
+      maxQuantity: new D(s.maxQuantity),
+      realizedPnl: new D(0),
+      realizedPnlBase: new D(0),
+      commissions: new D(0),
+      allClosesConfirmed: true,
+      hasFifo: false,
+      openedBeforeHistory: s.openedBeforeHistory,
+      executionIds: s.fillIds,
+    }));
     // PRU moyen — sert au P&L des exécutions MANUAL (même règle que la
     // réconciliation des positions, via nextAvgCost)
     let avgCost = new D(0);
 
-    for (const e of executions) {
-      const signed =
-        e.side === "BUY" ? new D(e.quantity) : new D(e.quantity).neg();
-      const before = runningQty;
-      runningQty = runningQty.plus(signed);
+    for (const [index, e] of executions.entries()) {
+      const before = new D(placements[index].before);
+      const runningQty = new D(placements[index].after);
+      const signed = runningQty.minus(before);
+      const current = trips[placements[index].trip];
       const price = new D(e.price);
       const multiplier = new D(e.instrument.multiplier);
 
@@ -137,32 +186,7 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
 
       avgCost = nextAvgCost(before, avgCost, signed, price);
 
-      if (before.isZero() && !runningQty.isZero()) {
-        current = newTripDraft(
-          e.dedupeKey,
-          runningQty.isNegative() ? "SHORT" : "LONG",
-          e.tradeTime,
-          runningQty.abs()
-        );
-        trips.push(current);
-      }
-      if (!current) {
-        // Fill orphelin (position issue d'avant l'historique importé) :
-        // on ouvre un trip dessus pour ne rien perdre
-        current = newTripDraft(
-          e.dedupeKey,
-          signed.isNegative() ? "SHORT" : "LONG",
-          e.tradeTime,
-          signed.abs()
-        );
-        trips.push(current);
-      }
-
-      current.executionIds.push(e.id);
       current.commissions = current.commissions.plus(new D(e.commission).abs());
-      if (runningQty.abs().greaterThan(current.maxQuantity)) {
-        current.maxQuantity = runningQty.abs();
-      }
 
       const isReducing =
         !before.isZero() && runningQty.abs().lessThan(before.abs());
@@ -179,11 +203,6 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
       if (isReducing && !e.confirmedByActivity) {
         current.allClosesConfirmed = false;
       }
-
-      if (runningQty.isZero()) {
-        current.closedAt = e.tradeTime;
-        current = null;
-      }
     }
 
     for (const trip of trips) {
@@ -199,6 +218,7 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
         commissions: trip.commissions,
         pnlConfirmed:
           status === "CLOSED" && trip.allClosesConfirmed && trip.hasFifo,
+        openedBeforeHistory: trip.openedBeforeHistory,
       } as const;
 
       const saved = await prisma.roundTrip.upsert({

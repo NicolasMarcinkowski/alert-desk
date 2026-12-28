@@ -124,6 +124,10 @@ model BrokerAccount {
   baseCurrency       String              @default("EUR") @map("base_currency")
   /// Token Flex Web Service, chiffré (crypto/seal) — null pour MANUAL
   flexTokenEncrypted String?             @map("flex_token_encrypted")
+  /// Périodes couvertes par les relevés Activity importés, fusionnées :
+  /// [{ "from": "yyyy-mm-dd", "to": "yyyy-mm-dd" }] (lib/sync/coverage.ts).
+  /// Un intervalle manquant entre deux périodes = trades absents du journal.
+  activityCoverage   Json?               @map("activity_coverage")
   status             BrokerAccountStatus @default(ACTIVE)
   createdAt          DateTime          @default(now()) @map("created_at")
   updatedAt          DateTime          @updatedAt @map("updated_at")
@@ -708,6 +712,9 @@ model RoundTrip {
   commissions      Decimal         @default(0) @db.Decimal(18, 4)
   /// true quand toutes les clôtures sont confirmées par Activity
   pnlConfirmed     Boolean         @default(false) @map("pnl_confirmed")
+  /// true quand la position existait avant le premier fill connu : `openedAt`
+  /// est alors la date de ce fill, pas celle de l'ouverture réelle
+  openedBeforeHistory Boolean      @default(false) @map("opened_before_history")
   // --- journal (saisie utilisateur, préservée au rebuild) ---
   strategy         String?
   tags             String[]        @default([])

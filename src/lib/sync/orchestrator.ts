@@ -15,6 +15,13 @@ import { open } from "@/lib/crypto";
 import { FlexError, fetchFlexStatement } from "@/lib/flex/client";
 import { parseFlexXml } from "@/lib/flex/parser";
 import type { ParsedFlexStatement } from "@/lib/flex/types";
+import {
+  addCoverage,
+  coverageGaps,
+  describePeriod,
+  parseCoverage,
+  type CoveragePeriod,
+} from "./coverage";
 import { emptyCounters, importStatement, type ImportCounters } from "./import";
 import { reconcilePositions } from "./reconcile";
 import { rebuildRoundTrips } from "./round-trips";
@@ -63,6 +70,65 @@ export async function sweepStaleSyncRuns(): Promise<number> {
     },
   });
   return res.count;
+}
+
+/**
+ * Périodes déjà couvertes par les relevés Activity du compte. La première
+ * fois, elles sont relues dans les relevés bruts encore conservés (ceux des
+ * requêtes Trade Confirms exclus : ils ne font pas autorité sur leur fenêtre).
+ */
+async function knownCoverage(account: {
+  id: string;
+  activityCoverage: unknown;
+}): Promise<CoveragePeriod[]> {
+  if (account.activityCoverage !== null) {
+    return parseCoverage(account.activityCoverage);
+  }
+  const intraday = await prisma.flexQuery.findMany({
+    where: { brokerAccountId: account.id, type: "TRADE_CONFIRMS" },
+    select: { queryId: true },
+  });
+  const raws = await prisma.flexStatementRaw.findMany({
+    where: {
+      brokerAccountId: account.id,
+      processedOk: true,
+      fromDate: { not: null },
+      toDate: { not: null },
+      flexQueryId: { notIn: intraday.map((q) => q.queryId) },
+    },
+    select: { fromDate: true, toDate: true },
+  });
+  return parseCoverage(
+    raws.map((r) => ({
+      from: r.fromDate!.toISOString().slice(0, 10),
+      to: r.toDate!.toISOString().slice(0, 10),
+    }))
+  );
+}
+
+/**
+ * Enregistre la fenêtre d'un relevé Activity et rend un avertissement par
+ * intervalle jamais couvert : ces trades-là manquent au journal tant qu'un
+ * relevé plus large n'a pas été importé.
+ */
+async function recordActivityCoverage(
+  account: { id: string; activityCoverage: unknown },
+  statements: ParsedFlexStatement[]
+): Promise<string[]> {
+  let coverage = await knownCoverage(account);
+  for (const s of statements) {
+    if (s.fromDate && s.toDate && s.fromDate <= s.toDate) {
+      coverage = addCoverage(coverage, { from: s.fromDate, to: s.toDate });
+    }
+  }
+  await prisma.brokerAccount.update({
+    where: { id: account.id },
+    data: { activityCoverage: coverage.map((p) => ({ from: p.from, to: p.to })) },
+  });
+  return coverageGaps(coverage).map(
+    (gap) =>
+      `Historique incomplet : aucun relevé ${describePeriod(gap)} — les trades de cette période manquent au journal.`
+  );
 }
 
 /**
@@ -170,6 +236,10 @@ export async function processStatementXml(
         : undefined,
     },
   });
+
+  if (source === "ACTIVITY") {
+    warnings.push(...(await recordActivityCoverage(account, ours)));
+  }
 
   const reconcile = await reconcilePositions(accountDbId);
   warnings.push(...reconcile.warnings);

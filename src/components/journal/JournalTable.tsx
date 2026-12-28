@@ -20,6 +20,8 @@ export interface JournalTripView {
   direction: "LONG" | "SHORT";
   status: "OPEN" | "CLOSED";
   openedAt: string;
+  /** Position antérieure aux relevés : `openedAt` = premier fill connu */
+  openedBeforeHistory: boolean;
   closedAt: string | null;
   maxQuantity: number;
   realizedPnl: number | null;
@@ -269,7 +271,9 @@ function DetailPanel({
             )}
           </span>
           <span className="text-ink-soft">
-            Détention : {holdingLabel(trip.openedAt, trip.closedAt)}
+            {trip.openedBeforeHistory
+              ? "Détention : inconnue, position antérieure aux relevés importés"
+              : `Détention : ${holdingLabel(trip.openedAt, trip.closedAt)}`}
           </span>
         </div>
       </div>
@@ -466,6 +470,7 @@ export function JournalTable({ trips }: { trips: JournalTripView[] }) {
                     {formatQty(trip.maxQuantity)}
                   </td>
                   <td className="px-3 py-2 text-xs text-ink-soft">
+                    {trip.openedBeforeHistory ? "avant le " : ""}
                     {formatDate(new Date(trip.openedAt))}
                   </td>
                   <td className="px-3 py-2 text-xs text-ink-soft">

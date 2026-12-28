@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { auth } from "@/lib/auth";
-import { getJournal } from "@/lib/db/queries";
+import { getJournal, getJournalHistory } from "@/lib/db/queries";
+import { describePeriod } from "@/lib/sync/coverage";
 import { PageTitle } from "@/components/ui/PagePlaceholder";
 import { Card } from "@/components/ui/Card";
 import {
@@ -56,19 +57,46 @@ export default async function JournalPage({
 }
 
 async function TradesTab({ userId }: { userId: string }) {
-  const trips = await getJournal(userId);
+  const [trips, history] = await Promise.all([
+    getJournal(userId),
+    getJournalHistory(userId),
+  ]);
+  const several = history.linkedAccounts > 1;
+  const gaps =
+    history.gaps.length > 0 ? (
+      <p className="mb-4 rounded-lg border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm text-warn">
+        {"Historique incomplet : aucun relevé "}
+        {history.gaps
+          .map((g) => (several ? `${describePeriod(g)} (${g.account})` : describePeriod(g)))
+          .join(", ")}
+        {". Les trades de cette période manquent au journal. Élargis la période de ta requête Flex Activity chez IBKR pour la couvrir : le prochain import comblera le trou."}
+      </p>
+    ) : null;
+
   if (trips.length === 0) {
     return (
-      <Card>
-        <p className="py-10 text-center text-sm text-ink-mute">
-          Aucun trade pour l&apos;instant. Ajoute un ordre avec le bouton
-          ci-dessus, ou connecte un compte depuis les{" "}
-          <Link href="/reglages?tab=connecteurs" className="text-accent underline">
-            Connecteurs
-          </Link>
-          .
-        </p>
-      </Card>
+      <>
+        {gaps}
+        <Card>
+          {history.linkedAccounts > 0 ? (
+            <p className="py-10 text-center text-sm text-ink-mute">
+              {history.coveredFrom && history.coveredTo
+                ? `Aucun trade dans les relevés importés (${describePeriod({ from: history.coveredFrom, to: history.coveredTo })}). `
+                : "Aucun relevé importé pour l'instant. "}
+              {"Les suivants arrivent avec l'import de chaque nuit ; un ordre hors courtier s'ajoute avec le bouton ci-dessus."}
+            </p>
+          ) : (
+            <p className="py-10 text-center text-sm text-ink-mute">
+              Aucun trade pour l&apos;instant. Ajoute un ordre avec le bouton
+              ci-dessus, ou connecte un compte depuis les{" "}
+              <Link href="/reglages?tab=connecteurs" className="text-accent underline">
+                Connecteurs
+              </Link>
+              .
+            </p>
+          )}
+        </Card>
+      </>
     );
   }
 
@@ -80,6 +108,7 @@ async function TradesTab({ userId }: { userId: string }) {
     direction: t.direction,
     status: t.status,
     openedAt: t.openedAt.toISOString(),
+    openedBeforeHistory: t.openedBeforeHistory,
     closedAt: t.closedAt?.toISOString() ?? null,
     maxQuantity: t.maxQuantity,
     realizedPnl: t.realizedPnl,
@@ -90,5 +119,10 @@ async function TradesTab({ userId }: { userId: string }) {
     tags: t.tags,
     rating: t.rating,
   }));
-  return <JournalTable trips={tripViews} />;
+  return (
+    <>
+      {gaps}
+      <JournalTable trips={tripViews} />
+    </>
+  );
 }

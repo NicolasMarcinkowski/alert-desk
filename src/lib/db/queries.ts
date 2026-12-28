@@ -8,6 +8,7 @@
 import { cache } from "react";
 import { prisma } from "@/lib/db/client";
 import { daysToExpiry, formatOptionName } from "@/lib/utils/format";
+import { coverageGaps, parseCoverage } from "@/lib/sync/coverage";
 
 // cache() de React : dédoublonne par requête HTTP (le Header du layout et la
 // page appellent les mêmes lectures sur un même rendu)
@@ -196,6 +197,8 @@ export interface RoundTripRow {
   direction: "LONG" | "SHORT";
   status: "OPEN" | "CLOSED";
   openedAt: Date;
+  /** Position antérieure aux relevés : `openedAt` = premier fill connu */
+  openedBeforeHistory: boolean;
   closedAt: Date | null;
   maxQuantity: number;
   realizedPnl: number | null;
@@ -233,6 +236,7 @@ export async function getJournal(userId: string): Promise<RoundTripRow[]> {
     direction: t.direction,
     status: t.status,
     openedAt: t.openedAt,
+    openedBeforeHistory: t.openedBeforeHistory,
     closedAt: t.closedAt,
     maxQuantity: Number(t.maxQuantity),
     realizedPnl: t.realizedPnl !== null ? Number(t.realizedPnl) : null,
@@ -243,6 +247,42 @@ export async function getJournal(userId: string): Promise<RoundTripRow[]> {
     tags: t.tags,
     rating: t.rating,
   }));
+}
+
+export interface JournalHistory {
+  /** Comptes reliés à un courtier (hors saisie manuelle) */
+  linkedAccounts: number;
+  /** Étendue des relevés importés, tous comptes reliés confondus (yyyy-mm-dd) */
+  coveredFrom: string | null;
+  coveredTo: string | null;
+  /** Intervalles qu'aucun relevé ne couvre : leurs trades manquent au journal */
+  gaps: { account: string; from: string; to: string }[];
+}
+
+/** Ce que les relevés importés couvrent — pour dire ce qui manque au journal. */
+export async function getJournalHistory(userId: string): Promise<JournalHistory> {
+  const accounts = await prisma.brokerAccount.findMany({
+    where: { userId, broker: { not: "MANUAL" } },
+    select: { label: true, activityCoverage: true },
+  });
+  const history: JournalHistory = {
+    linkedAccounts: accounts.length,
+    coveredFrom: null,
+    coveredTo: null,
+    gaps: [],
+  };
+  for (const account of accounts) {
+    const periods = parseCoverage(account.activityCoverage);
+    if (periods.length === 0) continue;
+    const from = periods[0].from;
+    const to = periods[periods.length - 1].to;
+    if (!history.coveredFrom || from < history.coveredFrom) history.coveredFrom = from;
+    if (!history.coveredTo || to > history.coveredTo) history.coveredTo = to;
+    for (const gap of coverageGaps(periods)) {
+      history.gaps.push({ account: account.label, ...gap });
+    }
+  }
+  return history;
 }
 
 // ─── Dashboard ───────────────────────────────────────────────────

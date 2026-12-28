@@ -80,7 +80,8 @@ export async function GET(request: Request) {
     }
     return [
       t.closedAt?.toISOString().slice(0, 10) ?? "",
-      t.openedAt.toISOString().slice(0, 10),
+      // Position antérieure aux relevés : seule la date du premier fill est connue
+      `${t.openedBeforeHistory ? "avant " : ""}${t.openedAt.toISOString().slice(0, 10)}`,
       t.instrument.secType === "OPT"
         ? (t.instrument.underlyingSymbol ?? t.instrument.symbol)
         : t.instrument.symbol,

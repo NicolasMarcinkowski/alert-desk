@@ -31,7 +31,7 @@ Dans Client Portal IBKR → *Performance & Reports* → *Flex Queries* :
 1. **Activer le Flex Web Service** (Settings → API → Flex Web Service) et générer un **token** (valable 1 an max).
 2. Créer **deux** Flex Queries :
    - **Trade Confirmation Flex Query** — période « Today ». Sections : Trade Confirms (tous les champs : execID, orderID, conid, symbol, assetCategory, strike/expiry/putCall/multiplier, quantity, price, proceeds, commission, currency, fxRateToBase, dateTime, codes).
-   - **Activity Flex Query** — période « Last 5 calendar days ». Sections : Trades (**avec `fifoPnlRealized`, champ opt-in**), Open Positions, Equity Summary in Base, Cash Report, Cash Transactions, Corporate Actions, Change in NAV (dépôts/retraits).
+   - **Activity Flex Query** — période « Last N calendar days », N = 30 conseillé (5 au minimum : l'import est idempotent, une fenêtre large supporte plusieurs nuits manquées ; N = 365 une fois pour charger l'historique). Un intervalle jamais couvert par un relevé s'affiche en bandeau dans le Journal. Sections : Trades (**avec `fifoPnlRealized`, champ opt-in**), Open Positions, Equity Summary in Base, Cash Report, Cash Transactions, Corporate Actions, Change in NAV (dépôts/retraits).
 3. Renseigner le token + les deux Query IDs dans **Réglages → IBKR** de l'app (chiffrés en base).
 
 ## Déploiement NAS
