@@ -23,11 +23,39 @@ import {
 import { explain } from "./analysis";
 import { headlines, prices } from "./sources";
 import { rememberHeadlines } from "./news-cache";
+import { radarMessage } from "./message";
+import { contractIdea, ideaExpiry, type ContractIdea } from "@/lib/options/contract-idea";
+import { fetchOptionsChain } from "@/lib/marketdata/options-chain";
+import { nyDay } from "@/lib/marketdata/ny-time";
+
+/** Contrat de la règle pour ce signal, lu dans la chaîne Yahoo (primes différées) ; null si elle manque. */
+async function ideaFor(symbol: string, direction: number, now: number): Promise<ContractIdea | null> {
+  try {
+    const nearest = await fetchOptionsChain(symbol);
+    if (!nearest) return null;
+    const epoch = ideaExpiry(nearest.expirations ?? [], nyDay(now));
+    if (epoch === null) return null;
+    const expiry = new Date(epoch * 1000).toISOString().slice(0, 10);
+    const chain = nearest.expiry === expiry ? nearest : await fetchOptionsChain(symbol, epoch);
+    if (!chain) return null;
+    const legs = (direction > 0 ? chain.calls : chain.puts).map((l) => ({
+      contract: l.standardContract || undefined,
+      strike: l.strike,
+      bid: l.bid,
+      ask: l.ask,
+    }));
+    return contractIdea({ direction, spot: chain.spot, expiry: chain.expiry, legs, now });
+  } catch {
+    return null;
+  }
+}
 
 async function record(
   symbol: string,
   event: EventData,
   labels: (spy: Map<number, Bar>) => Record<string, unknown>,
+  /** Niveau du titre qui invalide l'idée : extrême de la bougie du signal, du côté opposé */
+  invalid: number | null,
 ) {
   const id = [symbol, event.end].join("-");
   const reference = await loadIntradayBars(
@@ -75,17 +103,18 @@ async function record(
       },
     },
   });
-  const text = [
-    `Radar · ${symbol} · ${event.direction > 0 ? "Hausse" : "Baisse"} · ${event.minutes} min`,
-    event.patterns.join(" + "),
-    `${event.price.toFixed(2)} USD · volume ×${event.volume.toFixed(1)} · score ${event.score}/100`,
-    `Bougie terminée à ${new Date(event.end).toISOString().slice(11, 16)} UTC · Simulation`,
-    event.news[0]?.headline,
-    analysis,
-  ]
-    .filter(Boolean)
-    .join("\n")
-    .replaceAll("@", "＠");
+  // Message court, au format d'un appel d'option. Tout le texte vient de
+  // l'app (ni titre de presse ni réponse de modèle) : rien à neutraliser.
+  const text = radarMessage({
+    symbol,
+    direction: event.direction,
+    patterns: event.patterns,
+    minutes: event.minutes,
+    price: event.price,
+    volume: event.volume,
+    invalid,
+    contract: subscribers.length > 0 ? await ideaFor(symbol, event.direction, Date.now()) : null,
+  });
   await Promise.all(
     subscribers.map(async (sub) => {
       const result = await dispatchToUser(sub.userId, sub, text, "radar");
@@ -159,6 +188,9 @@ export async function scan(symbol: string) {
       signals: f.last ? [f.last] : [],
     })),
   ).find((s) => s.end <= now && now - s.end < step);
+  const signalCandle = best
+    ? frames.find((f) => f.minutes === best.minutes)?.candles.find((c) => c.end === best.end)
+    : undefined;
   if (best)
     await record(
       symbol,
@@ -169,6 +201,7 @@ export async function scan(symbol: string) {
         ).map(({ headline, time, source, url }) => ({ headline, time, source, url })),
       },
       (spy) => radarContext(best, frames, lookup, spy),
+      signalCandle ? (best.direction > 0 ? signalCandle.l : signalCandle.h) : null,
     );
 }
 
