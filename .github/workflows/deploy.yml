@@ -121,6 +121,12 @@ jobs:
           script: |
             set -eu
             cd /volume1/docker/alert-desk
+            # État de buildx propre au déploiement : celui du compte
+            # (~/.docker/buildx) se retrouve à root dès qu'une commande docker
+            # est lancée avec sudo sur le NAS, et tout build échoue alors
+            # (« permission denied », déploiement du 28 déc. 2026).
+            export BUILDX_CONFIG="$PWD/.buildx"
+            mkdir -p "$BUILDX_CONFIG"
             printf '%s' "$IBKR_FILES" | base64 -d | tar xzf -
             set -- -f docker-compose.prod.yaml
             if [ -f ibkr.env ]; then
