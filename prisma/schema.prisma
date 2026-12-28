@@ -1282,3 +1282,135 @@ model OpportunityBudget {
   @@map("opportunity_budget")
   @@schema("app")
 }
+
+/// Portefeuille simulé d'un auteur d'idées IA (lib/paper) : options achetées
+/// et revendues sur de vraies cotations différées. Une « vie » par ligne : à la
+/// faillite la vie se clôt et une autre repart du capital initial, l'ancienne
+/// reste. Seules la fin de vie et la référence SPY s'écrivent après coup.
+model PaperPortfolio {
+  id        String    @id @default(uuid())
+  /// "claude" ou "codex"
+  provider  String
+  life      Int
+  /// Version des règles d'exécution (lib/paper/rules.ts) au démarrage de la vie
+  version   Int
+  /// Trésorerie de départ, en dollars
+  startCash Decimal   @map("start_cash") @db.Decimal(18, 4)
+  /// Dollars pour un euro retenus pour convertir le capital de départ
+  startFx   Decimal   @map("start_fx") @db.Decimal(18, 8)
+  startedAt DateTime  @default(now()) @map("started_at")
+  /// Référence : parts de SPY que le capital de départ aurait achetées, au premier cours relevé
+  spyShares Decimal?  @map("spy_shares") @db.Decimal(18, 6)
+  endedAt   DateTime? @map("ended_at")
+  endReason String?   @map("end_reason")
+
+  orders PaperOrder[]
+  fills  PaperFill[]
+  marks  PaperMark[]
+
+  @@unique([provider, life])
+  @@map("paper_portfolios")
+  @@schema("app")
+}
+
+/// Ordre du portefeuille simulé — écrit AVANT toute exécution, jamais modifié
+/// ni supprimé (déclencheur en base). Un ordre sans ligne dans `paper_fills`
+/// et sans `rejected` est en attente.
+model PaperOrder {
+  id           String   @id @default(uuid())
+  portfolioId  String   @map("portfolio_id")
+  /// Instant de la décision : réponse du modèle, ou franchissement constaté pour une sortie automatique
+  decidedAt    DateTime @map("decided_at")
+  /// Jour de bourse NY de la décision
+  runDay       String   @map("run_day")
+  /// "OPEN" ou "CLOSE"
+  action       String
+  /// Qui décide : "AI", ou une sortie automatique "STOP" | "TARGET" | "DATE" | "EXPIRY"
+  origin       String
+  /// Sous-jacent
+  symbol       String
+  /// "CALL" ou "PUT" (ouverture)
+  right        String?
+  /// Échéance voulue : la première à au moins N jours
+  expiryDays   Int?     @map("expiry_days")
+  /// Rang du prix d'exercice : "ATM" | "OTM1" | "OTM2" | "ITM1"
+  moneyness    String?
+  contracts    Int?
+  /// Niveaux du sous-jacent qui déclenchent la revente
+  stopSpot     Decimal? @map("stop_spot") @db.Decimal(18, 6)
+  targetSpot   Decimal? @map("target_spot") @db.Decimal(18, 6)
+  /// Revente au plus tard ce jour-là (jour NY)
+  exitBy       String?  @map("exit_by")
+  /// Clôture : exécution d'ouverture à solder
+  closesFillId String?  @map("closes_fill_id")
+  reason       String?
+  /// Refus au contrôle, dès la décision : l'ordre ne sera jamais exécuté
+  rejected     String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  portfolio PaperPortfolio @relation(fields: [portfolioId], references: [id])
+  fill      PaperFill?
+
+  @@index([portfolioId, decidedAt])
+  @@map("paper_orders")
+  @@schema("app")
+}
+
+/// Sort d'un ordre : exécuté sur une cotation postérieure à la décision, ou
+/// non exécuté (motif dans `note`). Jamais modifié ni supprimé. Une position
+/// ouverte = une exécution d'ouverture qu'aucune autre ne solde.
+model PaperFill {
+  id           String    @id @default(uuid())
+  portfolioId  String    @map("portfolio_id")
+  orderId      String    @unique @map("order_id")
+  /// "EXECUTED" ou "UNFILLED"
+  outcome      String
+  filledAt     DateTime  @map("filled_at")
+  /// Heure de la cotation retenue, telle que le fournisseur la date
+  quoteAt      DateTime? @map("quote_at")
+  /// Symbole OCC du contrat
+  contract     String?
+  expiry       String?
+  strike       Decimal?  @db.Decimal(18, 4)
+  right        String?
+  contracts    Int?
+  /// Prime par action : prix vendeur à l'achat, prix acheteur à la revente
+  price        Decimal?  @db.Decimal(18, 4)
+  bid          Decimal?  @db.Decimal(18, 4)
+  ask          Decimal?  @db.Decimal(18, 4)
+  /// Cours du sous-jacent à l'heure de la cotation
+  spot         Decimal?  @db.Decimal(18, 6)
+  fees         Decimal   @default(0) @db.Decimal(18, 4)
+  /// Variation de trésorerie, frais compris (négative à l'achat)
+  cashDelta    Decimal   @default(0) @map("cash_delta") @db.Decimal(18, 4)
+  /// Revente : exécution d'ouverture soldée
+  closesFillId String?   @unique @map("closes_fill_id")
+  note         String?
+
+  portfolio PaperPortfolio @relation(fields: [portfolioId], references: [id])
+  order     PaperOrder     @relation(fields: [orderId], references: [id])
+
+  @@index([portfolioId, filledAt])
+  @@map("paper_fills")
+  @@schema("app")
+}
+
+/// Valeur du portefeuille simulé après chaque clôture (positions au prix
+/// acheteur), avec celle du même capital placé en SPY. Jamais modifiée.
+model PaperMark {
+  id             String   @id @default(uuid())
+  portfolioId    String   @map("portfolio_id")
+  /// Jour de bourse NY
+  day            String
+  cash           Decimal  @db.Decimal(18, 4)
+  positionsValue Decimal  @map("positions_value") @db.Decimal(18, 4)
+  equity         Decimal  @db.Decimal(18, 4)
+  spyEquity      Decimal? @map("spy_equity") @db.Decimal(18, 4)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  portfolio PaperPortfolio @relation(fields: [portfolioId], references: [id])
+
+  @@unique([portfolioId, day])
+  @@map("paper_marks")
+  @@schema("app")
+}

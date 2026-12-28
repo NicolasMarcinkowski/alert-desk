@@ -127,9 +127,9 @@ check("auteurs", [IDEA_PROVIDERS, isIdeaProvider("codex"), isIdeaProvider("gemin
 check("une clé de mesure par auteur", [strategyKey("claude"), strategyKey("codex")], ["idee_ia_claude", "idee_ia_codex"]);
 const answer = { summary: "Marché haussier.", ideas: [call] };
 // La réponse lue reprend les champs dans l'ordre du schéma
-const read = { summary: "Marché haussier.", ideas: [{ symbol: "NVDA", direction: "CALL", entryLevel: 152, targetSpot: 158, stopSpot: 148, validDays: 3, thesis }] };
+const read = { summary: "Marché haussier.", ideas: [{ symbol: "NVDA", direction: "CALL", entryLevel: 152, targetSpot: 158, stopSpot: 148, validDays: 3, thesis }], opens: [], closes: [] };
 check("réponse conforme", parseAnswer(answer), read);
-check("aucune idée : conforme", parseAnswer({ summary: "Rien ne se détache.", ideas: [] }), { summary: "Rien ne se détache.", ideas: [] });
+check("aucune idée : conforme", parseAnswer({ summary: "Rien ne se détache.", ideas: [] }), { summary: "Rien ne se détache.", ideas: [], opens: [], closes: [] });
 check("champs en trop ignorés", parseAnswer({ ...answer, note: "x", ideas: [{ ...call, confidence: 0.9 }] }), read);
 const bad = (patch: object) => parseAnswer({ ...answer, ideas: [{ ...call, ...patch }] });
 check("réponses refusées", [
@@ -138,7 +138,17 @@ check("réponses refusées", [
   parseAnswer({ summary: "x".repeat(2001), ideas: [] }), parseAnswer({ summary: "x", ideas: Array(21).fill(call) }),
 ], Array(12).fill(null));
 // Le schéma donné aux lignes de commande exige exactement les champs lus par parseAnswer
-check("schéma : champs exigés", [ANSWER_JSON_SCHEMA.required, [...ANSWER_JSON_SCHEMA.properties.ideas.items.required].sort(), ANSWER_JSON_SCHEMA.properties.ideas.items.additionalProperties], [["summary", "ideas"], Object.keys(call).sort(), false]);
+check("schéma : champs exigés", [ANSWER_JSON_SCHEMA.required, [...ANSWER_JSON_SCHEMA.properties.ideas.items.required].sort(), ANSWER_JSON_SCHEMA.properties.ideas.items.additionalProperties], [["summary", "ideas", "opens", "closes"], Object.keys(call).sort(), false]);
+// Ordres du portefeuille simulé : mêmes exigences, listes absentes = listes vides
+const buy = { symbol: "NVDA", right: "CALL", expiryDays: 14, moneyness: "OTM1", contracts: 1, stopSpot: 144, targetSpot: 160, exitDays: 5, reason: "cassure" };
+const sell = { position: "P1", reason: "objectif proche" };
+check("ordres lus", parseAnswer({ ...answer, opens: [{ ...buy, extra: 1 }], closes: [sell] }), { ...read, opens: [buy], closes: [sell] });
+const badOrder = (patch: object) => parseAnswer({ ...answer, opens: [{ ...buy, ...patch }], closes: [] });
+check("ordres refusés", [
+  badOrder({ right: "LONG" }), badOrder({ moneyness: "OTM3" }), badOrder({ contracts: "1" }), badOrder({ stopSpot: null }), badOrder({ reason: 3 }),
+  parseAnswer({ ...answer, opens: "aucun" }), parseAnswer({ ...answer, closes: [{ position: 1, reason: "x" }] }), parseAnswer({ ...answer, opens: Array(21).fill(buy) }),
+], Array(8).fill(null));
+check("schéma : champs exigés des ordres", [[...ANSWER_JSON_SCHEMA.properties.opens.items.required].sort(), [...ANSWER_JSON_SCHEMA.properties.closes.items.required].sort()], [Object.keys(buy).sort(), Object.keys(sell).sort()]);
 
 if (failures) {
   console.error(`${failures} contrôle(s) en échec`);

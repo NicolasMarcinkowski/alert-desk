@@ -12,6 +12,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import type { ProposedClose, ProposedOpen } from "@/lib/paper/rules";
 import type { ProposedIdea } from "./validate";
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -40,6 +41,9 @@ export type ModelResult =
       kind: "ok";
       summary: string;
       ideas: ProposedIdea[];
+      /** Ordres du portefeuille simulé (lanceur externe seulement : le mode API n'en demande pas) */
+      opens?: ProposedOpen[];
+      closes?: ProposedClose[];
       /** Modèle qui a réellement répondu (celui de repli, le cas échéant) */
       model: string;
       inputTokens: number;

@@ -35,6 +35,18 @@ export function nyMinute(ms: number): number {
 
 export const SESSION_OPEN_MINUTE = 570;
 export const SESSION_CLOSE_MINUTE = 960;
+
+// Clôtures anticipées des actions US (13:00 à New York),
+// https://www.nyse.com/markets/hours-calendars — à compléter chaque année.
+const SHORT_SESSION_DAYS: ReadonlySet<string> = new Set([
+  "2026-11-27", "2026-12-24", "2027-11-26", "2028-07-03",
+  "2028-11-24", "2029-07-03", "2029-11-23", "2029-12-24",
+]);
+
+/** Minute de clôture de la séance régulière ce jour-là (jours fériés non connus). */
+export function sessionCloseMinute(day: string): number {
+  return SHORT_SESSION_DAYS.has(day) ? 780 : SESSION_CLOSE_MINUTE;
+}
 /**
  * Minutes NY auxquelles la DERNIÈRE bougie 5 min d'une séance peut se terminer :
  *  - 960 (16:00) : séance normale, dernière bougie 15:55 ;

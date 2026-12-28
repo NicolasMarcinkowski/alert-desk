@@ -32,6 +32,7 @@ import { ivRankFor } from "@/lib/options/snapshot";
 import { registerSignals } from "@/lib/outcomes/repository";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { RULES_UNIVERSE } from "@/lib/rules/all";
+import { promptBlock, recordDecision } from "@/lib/paper/store";
 import { ideasModel, proposeIdeas, type ProposeIdeas } from "./model";
 import { ideaNote } from "./note";
 import { PROMPT_VERSION, SYSTEM_PROMPT, userMessage } from "./prompt";
@@ -273,6 +274,9 @@ async function prepare(provider: IdeaProvider, now: number): Promise<Prepared | 
       regime,
       openSymbols: [...openSymbols],
       table: snapshotTable([...snapshots.values()]),
+      portfolio: await promptBlock(provider).catch(
+        () => "Portefeuille simulé : état indisponible ce matin, ne passe aucun ordre."
+      ),
     }),
   };
   return { today, snapshots, spy, openSymbols, prompt };
@@ -479,6 +483,18 @@ export async function runIdeas(
     })),
     spy
   );
+
+  // Portefeuille simulé : les ordres s'écrivent maintenant, datés de cet
+  // instant. Le moteur les exécutera plus tard, sur une cotation postérieure.
+  // Un échec ici ne défait pas le passage.
+  await recordDecision({
+    provider,
+    day: today,
+    decidedAt: Date.now(),
+    opens: result.opens ?? [],
+    closes: result.closes ?? [],
+    lastClose: new Map([...snapshots].map(([symbol, s]) => [symbol, s.close])),
+  }).catch((e) => console.error("[paper] décision du jour :", e));
 
   return { status: "done", proposed: result.ideas.length, kept: kept.length, rejected };
 }

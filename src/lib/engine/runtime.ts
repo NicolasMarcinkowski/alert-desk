@@ -20,6 +20,8 @@ import { runPlanUpkeep } from "@/lib/plans/upkeep";
 import { maybeRecalibratePlans } from "@/lib/plans/recalibrate";
 import { pollRealQuotes, syncWantedOptions } from "@/lib/plans/real-quotes-job";
 import { maybeRunIdeas } from "@/lib/ideas/job";
+import { runPaperTick } from "@/lib/paper/job";
+import { paperSymbols } from "@/lib/paper/store";
 import { sendMorningBriefs } from "@/lib/plans/brief-job";
 import { setTrackedPlans, trackQuote } from "@/lib/plans/estimate-tracker";
 import {
@@ -111,7 +113,7 @@ async function collectSubscriptions(): Promise<{
   refs: SymbolRef[];
   evaluatorPositions: EvaluatorPosition[];
 }> {
-  const [positions, watchlistItems, ruleSymbols, plans] = await Promise.all([
+  const [positions, watchlistItems, ruleSymbols, plans, paper] = await Promise.all([
     prisma.position.findMany({
       include: {
         account: { select: { baseCurrency: true } },
@@ -138,6 +140,7 @@ async function collectSubscriptions(): Promise<{
       select: { symbol: true },
       distinct: ["symbol"],
     }),
+    paperSymbols().catch(() => [] as string[]),
   ]);
 
   const refs = new Map<string, SymbolRef>();
@@ -169,9 +172,10 @@ async function collectSubscriptions(): Promise<{
         instr.secType === "OPT" ? formatOptionName(instr) : instr.symbol,
     });
   }
-  // Priorité 2 : symboles des règles d'alerte de prix et sous-jacents des
-  // plans suivis (un plan sans objectif ni stop n'a aucune règle)
-  for (const symbol of [...ruleSymbols, ...plans.map((p) => p.symbol)]) {
+  // Priorité 2 : symboles des règles d'alerte de prix, sous-jacents des
+  // plans suivis (un plan sans objectif ni stop n'a aucune règle) et du
+  // portefeuille simulé des idées IA (ses stops se lisent sur ces cours)
+  for (const symbol of [...ruleSymbols, ...plans.map((p) => p.symbol), ...paper]) {
     const ref: SymbolRef = { kind: "STK", symbol };
     if (!refs.has(cacheKey(ref))) refs.set(cacheKey(ref), ref);
   }
@@ -266,6 +270,8 @@ async function refreshSubscriptions(): Promise<void> {
     await trackEstimatedPlans().catch((e) => console.error("[plans] estimation:", e));
     maybeRunIdeas();
     maybeRecalibratePlans();
+    // Portefeuille simulé : en tâche de fond (il lit des chaînes d'options)
+    void runPaperTick();
     const { refs: subs, evaluatorPositions } = await collectSubscriptions();
     s.subscriptions = subs;
     await loadAlertRules(evaluatorPositions);

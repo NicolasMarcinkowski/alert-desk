@@ -4,6 +4,7 @@ import { getIdeas, type IdeaView } from "@/lib/ideas/queries";
 import { windowLabel } from "@/lib/ideas/status";
 import { ProviderStatus } from "@/components/ideas/ProviderStatus";
 import { FollowButton } from "@/components/plans/FollowButton";
+import { PaperPortfolios } from "@/components/paper/PaperPortfolios";
 import { Stamp } from "@/components/ui/Stamp";
 import { formatDate, formatPrice } from "@/lib/utils/format";
 
@@ -130,6 +131,8 @@ export async function IdeasTab() {
           );
         })}
       </div>
+
+      <PaperPortfolios />
 
       <section>
         <h2 className="mb-3 text-sm font-semibold">Idées en cours ({current.length})</h2>

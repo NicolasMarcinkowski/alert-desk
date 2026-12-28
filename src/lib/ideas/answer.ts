@@ -9,14 +9,57 @@
  * celui de `validate.ts`.
  */
 
+import { MONEYNESS, type Moneyness, type ProposedClose, type ProposedOpen } from "@/lib/paper/rules";
 import type { ProposedIdea } from "./validate";
 
 export const ANSWER_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "ideas"],
+  required: ["summary", "ideas", "opens", "closes"],
   properties: {
     summary: { type: "string" },
+    // Portefeuille simulé (lib/paper) : achats d'options et reventes demandés
+    opens: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "symbol",
+          "right",
+          "expiryDays",
+          "moneyness",
+          "contracts",
+          "stopSpot",
+          "targetSpot",
+          "exitDays",
+          "reason",
+        ],
+        properties: {
+          symbol: { type: "string" },
+          right: { type: "string", enum: ["CALL", "PUT"] },
+          expiryDays: { type: "number" },
+          moneyness: { type: "string", enum: ["ITM1", "ATM", "OTM1", "OTM2"] },
+          contracts: { type: "number" },
+          stopSpot: { type: "number" },
+          targetSpot: { type: "number" },
+          exitDays: { type: "number" },
+          reason: { type: "string" },
+        },
+      },
+    },
+    closes: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["position", "reason"],
+        properties: {
+          position: { type: "string" },
+          reason: { type: "string" },
+        },
+      },
+    },
     ideas: {
       type: "array",
       items: {
@@ -48,9 +91,13 @@ export const ANSWER_JSON_SCHEMA = {
 export interface ModelAnswer {
   summary: string;
   ideas: ProposedIdea[];
+  /** Ordres du portefeuille simulé — listes vides si la réponse n'en porte pas */
+  opens: ProposedOpen[];
+  closes: ProposedClose[];
 }
 
 const MAX_IDEAS = 20;
+const MAX_ORDERS = 20;
 const MAX_TEXT = 2_000;
 
 const text = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_TEXT;
@@ -85,5 +132,59 @@ export function parseAnswer(value: unknown): ModelAnswer | null {
       thesis: i.thesis,
     });
   }
-  return { summary, ideas: out };
+  const orders = parseOrders(value as Record<string, unknown>);
+  return orders ? { summary, ideas: out, ...orders } : null;
+}
+
+/** Les deux listes d'ordres : absentes = vides, présentes = conformes au schéma, sinon `null`. */
+function parseOrders(
+  value: Record<string, unknown>
+): { opens: ProposedOpen[]; closes: ProposedClose[] } | null {
+  const rawOpens = value.opens ?? [];
+  const rawCloses = value.closes ?? [];
+  if (
+    !Array.isArray(rawOpens) ||
+    !Array.isArray(rawCloses) ||
+    rawOpens.length > MAX_ORDERS ||
+    rawCloses.length > MAX_ORDERS
+  ) {
+    return null;
+  }
+  const opens: ProposedOpen[] = [];
+  for (const raw of rawOpens) {
+    if (!raw || typeof raw !== "object") return null;
+    const o = raw as Record<string, unknown>;
+    if (
+      !text(o.symbol) ||
+      (o.right !== "CALL" && o.right !== "PUT") ||
+      typeof o.expiryDays !== "number" ||
+      !MONEYNESS.includes(o.moneyness as Moneyness) ||
+      typeof o.contracts !== "number" ||
+      typeof o.stopSpot !== "number" ||
+      typeof o.targetSpot !== "number" ||
+      typeof o.exitDays !== "number" ||
+      !text(o.reason)
+    ) {
+      return null;
+    }
+    opens.push({
+      symbol: o.symbol,
+      right: o.right,
+      expiryDays: o.expiryDays,
+      moneyness: o.moneyness as Moneyness,
+      contracts: o.contracts,
+      stopSpot: o.stopSpot,
+      targetSpot: o.targetSpot,
+      exitDays: o.exitDays,
+      reason: o.reason,
+    });
+  }
+  const closes: ProposedClose[] = [];
+  for (const raw of rawCloses) {
+    if (!raw || typeof raw !== "object") return null;
+    const c = raw as Record<string, unknown>;
+    if (!text(c.position) || !text(c.reason)) return null;
+    closes.push({ position: c.position, reason: c.reason });
+  }
+  return { opens, closes };
 }
