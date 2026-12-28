@@ -27,6 +27,7 @@ import { radarMessage } from "./message";
 import { contractIdea, ideaExpiry, type ContractIdea } from "@/lib/options/contract-idea";
 import { fetchOptionsChain } from "@/lib/marketdata/options-chain";
 import { nyDay } from "@/lib/marketdata/ny-time";
+import { stairsEnabled } from "@/lib/stairs/worker";
 
 /** Contrat de la règle pour ce signal, lu dans la chaîne Yahoo (primes différées) ; null si elle manque. */
 async function ideaFor(symbol: string, direction: number, now: number): Promise<ContractIdea | null> {
@@ -90,6 +91,9 @@ async function record(
   const analysis = await explain(symbol, event);
   if (analysis)
     await prisma.radarSignal.update({ where: { id }, data: { analysis } });
+  // Escalier actif : c'est lui qui parle sur Discord. Le radar continue de
+  // détecter et de mesurer, sans message.
+  if (stairsEnabled()) return;
   const subscribers = await prisma.radarSubscription.findMany({
     where: {
       user: {

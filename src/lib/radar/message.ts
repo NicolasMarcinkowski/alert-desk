@@ -5,7 +5,7 @@
  * Toujours marqué « à l'essai » : aucune figure du radar n'a fait ses preuves.
  */
 
-import type { ContractIdea } from "@/lib/options/contract-idea";
+import { contractLabel, movesLabel, type ContractIdea } from "@/lib/options/contract-idea";
 
 /** Ce que chaque figure veut dire, sans jargon. `up` : signal haussier. */
 function plain(pattern: string, up: boolean, minutes: number): string {
@@ -39,8 +39,6 @@ const fr = (n: number, digits: number) =>
   n.toLocaleString("fr-FR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** « 12/29 » : mois/jour, comme sur les tickets d'options américains. */
-const shortExpiry = (expiry: string) => `${expiry.slice(5, 7)}/${expiry.slice(8, 10)}`;
 
 export function radarMessage(input: {
   symbol: string;
@@ -56,21 +54,11 @@ export function radarMessage(input: {
   const up = input.direction > 0;
   const { contract } = input;
   const head = contract
-    ? `${input.symbol} ${shortExpiry(contract.expiry)} ${contract.strike}${contract.right === "CALL" ? "C" : "P"} @ ${contract.ask.toFixed(2)} (~15 min)`
+    ? `${contractLabel(input.symbol, contract)} (~15 min)`
     : `${input.symbol} ${up ? "hausse" : "baisse"} à ${fr(input.price, 2)} $ (contrat non coté)`;
   const why = `${capital(input.patterns.map((p) => plain(p, up, input.minutes)).join(" et "))}, volume ×${fr(input.volume, 1)}`;
-  // « ×2 si QQQ +0,6 %, ×3 si +1,1 % dans l'heure » : le titre n'est nommé qu'une fois
-  const reachable = (contract?.moves ?? []).filter((m) => m.pct !== null);
-  const moves = reachable.length
-    ? [
-        reachable
-          .map(
-            (m, i) =>
-              `×${m.multiple} si ${i === 0 ? `${input.symbol} ` : ""}${m.pct! > 0 ? "+" : "−"}${fr(Math.abs(m.pct!), 1)} %`
-          )
-          .join(", ") + " dans l'heure",
-      ]
-    : [];
+  const movesText = contract ? movesLabel(input.symbol, contract.moves) : "";
+  const moves = movesText ? [movesText] : [];
   const invalid =
     input.invalid === null ? [] : [`invalide ${up ? "sous" : "au-dessus de"} ${fr(input.invalid, 2)}`];
   return [`${head} · à l'essai`, why, capital([...moves, ...invalid].join(" · "))]

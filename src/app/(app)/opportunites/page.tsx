@@ -15,6 +15,7 @@ import { Comparison } from "./Comparison";
 import { Delays } from "./Delays";
 import { Preferences } from "./Preferences";
 import { Refresh } from "./Refresh";
+import { StairsList } from "@/components/stairs/StairsList";
 
 export const dynamic = "force-dynamic";
 const clock = new Intl.DateTimeFormat("fr-FR", {
@@ -212,6 +213,7 @@ export default async function Opportunities() {
           />
         </details>
       </header>
+      <StairsList />
       <section>
         <h2 className="mb-3 text-lg font-semibold">Dernières détections</h2>
         {rows.length ? (

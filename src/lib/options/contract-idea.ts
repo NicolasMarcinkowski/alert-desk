@@ -115,7 +115,63 @@ export function contractIdea(input: {
   };
 }
 
+/**
+ * Le même contrat, à une prime et un cours plus récents : les mouvements
+ * nécessaires pour un multiple sont recalculés (l'escalier garde le contrat
+ * annoncé à la formation, mais l'entrée se fait au prix du franchissement).
+ */
+export function repricedIdea(
+  idea: ContractIdea,
+  quote: { spot: number; ask: number; now: number }
+): ContractIdea {
+  const years = Math.max(Date.parse(`${idea.expiry}T21:00:00Z`) - quote.now, HOUR_MS) / YEAR_MS;
+  const iv = impliedVol(quote.ask, quote.spot, idea.strike, years, 0, idea.right === "CALL");
+  return {
+    ...idea,
+    ask: quote.ask,
+    moves: INTRADAY_CONTRACT.multiples.map((multiple) => ({
+      multiple,
+      pct:
+        iv === null
+          ? null
+          : moveForMultiple({
+              right: idea.right,
+              spot: quote.spot,
+              strike: idea.strike,
+              years,
+              iv,
+              premium: quote.ask,
+              multiple,
+              afterYears: (INTRADAY_CONTRACT.horizonHours * HOUR_MS) / YEAR_MS,
+            }),
+    })),
+  };
+}
+
 /** Échéance de la règle parmi celles que la chaîne annonce (secondes UTC), ou null. */
 export function ideaExpiry(expirations: readonly number[], today: string): number | null {
   return pickExpiry(expirations, today, INTRADAY_CONTRACT.minDays);
+}
+
+const fr1 = (n: number) =>
+  n.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** « QQQ 12/29 678C @ 1.85 » : le format d'un appel d'option (mois/jour à l'américaine). */
+export function contractLabel(symbol: string, idea: Pick<ContractIdea, "right" | "expiry" | "strike" | "ask">): string {
+  const expiry = `${idea.expiry.slice(5, 7)}/${idea.expiry.slice(8, 10)}`;
+  return `${symbol} ${expiry} ${idea.strike}${idea.right === "CALL" ? "C" : "P"} @ ${idea.ask.toFixed(2)}`;
+}
+
+/** « ×2 si QQQ +0,6 %, ×3 si +1,1 % dans l'heure » — le titre n'est nommé qu'une fois ; vide si rien n'est atteignable. */
+export function movesLabel(symbol: string, moves: ContractIdea["moves"]): string {
+  const reachable = moves.filter((m) => m.pct !== null);
+  if (reachable.length === 0) return "";
+  return (
+    reachable
+      .map(
+        (m, i) =>
+          `×${m.multiple} si ${i === 0 ? `${symbol} ` : ""}${m.pct! > 0 ? "+" : "−"}${fr1(Math.abs(m.pct!))} %`
+      )
+      .join(", ") + " dans l'heure"
+  );
 }

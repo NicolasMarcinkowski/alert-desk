@@ -1414,3 +1414,40 @@ model PaperMark {
   @@map("paper_marks")
   @@schema("app")
 }
+
+/// Escalier intraday (lib/stairs) : un niveau suivi en direct sur un titre,
+/// de sa formation à son verdict. Une ligne par (jour, titre, niveau, sens),
+/// mise à jour à chaque marche.
+model StairEvent {
+  /// esc:<version>:<jour>:<titre>:<niveau>:<H|B>
+  id           String    @id
+  version      Int
+  /// Jour de bourse NY
+  day          String
+  symbol       String
+  /// "OPENING" (fourchette des 30 premières minutes) ou "PREVIOUS_DAY" (extrêmes de la veille)
+  kind         String
+  direction    Int
+  level        Decimal   @db.Decimal(18, 6)
+  /// Dernière marche atteinte : "FORMING" | "TRIGGERED" | "HELD" | "FAILED"
+  stage        String
+  formingAt    DateTime? @map("forming_at")
+  formingPrice Decimal?  @map("forming_price") @db.Decimal(18, 6)
+  triggeredAt  DateTime? @map("triggered_at")
+  triggerPrice Decimal?  @map("trigger_price") @db.Decimal(18, 6)
+  /// Contrôles après le franchissement : [{ rank, afterMinutes, held, price, at }]
+  checks       Json      @default("[]")
+  /// Verdict final : true = le niveau a tenu jusqu'au dernier contrôle
+  held         Boolean?
+  /// Contrat proposé et primes relevées à chaque marche :
+  /// { right, expiry, strike, moves, quotes: [{ stage, bid, ask, at, source }] }
+  contract     Json?
+  /// Messages Discord envoyés, pour les mettre à jour : { [userId]: messageId }
+  messages     Json      @default("{}")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([day])
+  @@map("stair_events")
+  @@schema("app")
+}

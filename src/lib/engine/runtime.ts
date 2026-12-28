@@ -35,6 +35,7 @@ import {
 } from "./alert-evaluator";
 import { getUserSymbolKeys } from "./user-symbols";
 import { extraSlots, observeTrade } from "@/lib/opportunities/worker";
+import { observeStair } from "@/lib/stairs/worker";
 import { sseHub } from "./sse-hub";
 
 const REFRESH_SUBSCRIPTIONS_MS = 60_000;
@@ -363,6 +364,14 @@ export function startEngine(): void {
     if (q.websocket) observeTrade(q);
     evaluateQuote(q);
     trackQuote(q);
+    // Escalier intraday : après les alertes, et sans jamais pouvoir les gêner
+    if (q.websocket) {
+      try {
+        observeStair(q);
+      } catch (e) {
+        console.error("[escalier]", e);
+      }
+    }
   });
 
   void refreshSubscriptions().then(() => pollOnce());

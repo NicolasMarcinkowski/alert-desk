@@ -16,6 +16,7 @@ import {
   CHECK_DELAY, CHECK_GRACE, checkLevel, Detector, type Detection, usable, VERSION,
 } from "./detector";
 import { breakoutSubscribers, sendBreakout } from "./notify";
+import { stairsEnabled } from "@/lib/stairs/worker";
 
 const root = globalThis as typeof globalThis & { __opportunityDetector?: Detector };
 const detector = root.__opportunityDetector ??= new Detector();
@@ -190,6 +191,9 @@ function scheduleCheck(id: string, d: Detection, owner: string | null) {
 
 // Telegram et Discord, chacun selon sa case : l'envoi ne dépend ni de l'IA ni du Radar.
 async function notify(id: string, d: Detection, confirmedAt: number) {
+  // Escalier actif : c'est lui qui annonce les cassures (un seul message, mis à
+  // jour). Celle-ci reste détectée, contrôlée à +1 min et mesurée.
+  if (stairsEnabled()) return;
   const subscribers = await breakoutSubscribers(allowed());
   const result = checkLevel(d, detector.latest(d.symbol), Date.now());
   if (!result?.held) return;
