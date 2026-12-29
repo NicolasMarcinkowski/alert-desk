@@ -18,7 +18,8 @@
  * Contrôlé dans test/checks/check-ideas-status.ts.
  */
 
-import { nyDay, nyMinute, nyWeekday, SESSION_OPEN_MINUTE } from "@/lib/marketdata/ny-time";
+import { nyDay, nyMinute, SESSION_OPEN_MINUTE } from "@/lib/marketdata/ny-time";
+import { isTradingDay } from "./calendar";
 import { IDEA_PROVIDERS, PROVIDER_LABELS, type IdeaProvider } from "./providers";
 
 /** 7 h 30 à New York : les clôtures de la veille sont complètes, le brief part à 8 h 45. */
@@ -40,7 +41,7 @@ const MINUTE_MS = 60_000;
 /** Créneau du passage : jours de semaine, de 7 h 30 à l'ouverture de New York. */
 export function inWindow(now: number): boolean {
   const minute = nyMinute(now);
-  return nyWeekday(now) && minute >= IDEAS_MINUTE && minute < SESSION_OPEN_MINUTE;
+  return isTradingDay(nyDay(now)) && minute >= IDEAS_MINUTE && minute < SESSION_OPEN_MINUTE;
 }
 
 /** L'instant du même jour new-yorkais où l'horloge de New York marque `minute`. */
@@ -59,16 +60,16 @@ export interface IdeasWindow {
   open: boolean;
 }
 
-/** Créneau en cours, sinon le prochain (jours fériés américains non connus : le passage a lieu). */
+/** Créneau en cours, sinon le prochain. */
 export function nextWindow(now: number): IdeasWindow {
   const length = (SESSION_OPEN_MINUTE - IDEAS_MINUTE) * MINUTE_MS;
   let start = atNyMinute(now, IDEAS_MINUTE);
-  if (nyWeekday(start) && now < start + length) {
+  if (isTradingDay(nyDay(start)) && now < start + length) {
     return { start, end: start + length, open: now >= start };
   }
   for (let i = 0; i < 7; i++) {
     start = atNyMinute(start + 24 * 60 * MINUTE_MS, IDEAS_MINUTE);
-    if (nyWeekday(start)) break;
+    if (isTradingDay(nyDay(start))) break;
   }
   return { start, end: start + length, open: false };
 }

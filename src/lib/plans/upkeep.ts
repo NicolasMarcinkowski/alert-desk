@@ -9,6 +9,7 @@ import { prisma } from "@/lib/db/client";
 import { nyDay } from "@/lib/marketdata/ny-time";
 import { dispatchToUser } from "@/lib/notify/dispatch";
 import { daysBetween, MATCH_WINDOW_MS, pickRoundTrip, planLabel } from "./plan";
+import { sendReminder } from "./reminder";
 import { closePlan } from "./store";
 
 /** Au-delà, un plan CLOS sans ordre rattaché n'est plus rapproché des imports (un plan ouvert l'est toujours). */
@@ -89,26 +90,22 @@ export async function runPlanUpkeep(now = Date.now()): Promise<void> {
       }
 
       if (plan.exitBy && day(plan.exitBy) <= today && !plan.exitByNotifiedAt) {
-        // Réservation atomique : un seul envoi, même si deux passes se chevauchent
-        const claimed = await prisma.tradePlan.updateMany({
-          where: { id: plan.id, exitByNotifiedAt: null },
-          data: { exitByNotifiedAt: new Date(now) },
+        const where = { id: plan.id, state: "OPEN" as const, exitBy: plan.exitBy, exitByNotifiedAt: null };
+        const label = planLabel({
+          symbol: plan.symbol, expiry, strike: Number(plan.strike), putCall: plan.putCall,
         });
-        if (claimed.count > 0) {
-          const label = planLabel({
-            symbol: plan.symbol,
-            expiry,
-            strike: Number(plan.strike),
-            putCall: plan.putCall,
-          });
-          const left = daysBetween(today, expiry);
-          void dispatchToUser(
+        const left = daysBetween(today, expiry);
+        void sendReminder(
+          plan.id,
+          async () => (await prisma.tradePlan.count({ where })) > 0,
+          () => dispatchToUser(
             plan.userId,
             { telegram: true, discord: true },
             `ALERT DESK — Plan ${label} : date limite atteinte, sortir ou rouler (échéance dans ${left} j)`,
             "alerts"
-          ).catch((e) => console.error(`[plans] notification ${plan.id}:`, e));
-        }
+          ),
+          () => prisma.tradePlan.updateMany({ where, data: { exitByNotifiedAt: new Date() } })
+        ).catch((e) => console.error(`[plans] notification ${plan.id}:`, e));
       }
     } catch (e) {
       console.error(`[plans] entretien ${plan.id}:`, e);

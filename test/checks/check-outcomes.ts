@@ -253,6 +253,11 @@ const later = OPEN + 10 * DAY;
     signal: { ...base, entry: { kind: "level_cross", level: 101, windowDays: 1 } },
     horizon: "15m", intraday, daily, now: later,
   });
+  const expired = measureOutcome({
+    signal: { ...base, entry: { kind: "level_cross", level: 101, windowDays: 1, validUntil: "2026-03-02" } },
+    horizon: "15m", intraday: intraday.filter(b => b.t >= OPEN + DAY), daily, now: later,
+  });
+  check("séance absente : aucune entrée après expiration", expired.status, "INSUFFICIENT_DATA");
   check("level_cross entrée", [m.entryAt, m.entryPrice], [OPEN + 7 * STEP, 101]);
   const gap = measureOutcome({
     // Gap traversant : niveau 100.35 sous l'ouverture de la première bougie

@@ -10,6 +10,7 @@
  * la mesure d'issue commune (`level_cross`) sait dater.
  */
 
+import { isTradingDay } from "./calendar";
 import type { SymbolSnapshot } from "./snapshot";
 
 export const IDEA_RULES = {
@@ -50,13 +51,12 @@ export interface ValidIdea extends ProposedIdea {
 const DAY_MS = 86_400_000;
 const utc = (day: string) => Date.parse(`${day}T00:00:00Z`);
 
-/** `n` séances après `day`, week-ends sautés (jours fériés non connus). */
+/** `n` séances après `day`, selon le calendrier NYSE. */
 export function addSessions(day: string, n: number): string {
   let ms = utc(day);
   for (let left = n; left > 0; ) {
     ms += DAY_MS;
-    const dow = new Date(ms).getUTCDay();
-    if (dow !== 0 && dow !== 6) left--;
+    if (isTradingDay(new Date(ms).toISOString().slice(0, 10))) left--;
   }
   return new Date(ms).toISOString().slice(0, 10);
 }

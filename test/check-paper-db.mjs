@@ -171,6 +171,15 @@ try {
   assert.match(await promptBlock("codex"), /vie n° 2 \(1 faillite avant celle-ci\)/);
   assert.match(await promptBlock("claude"), /trésorerie 1577\.40 \$/);
 
+  const { getPaperViews, paperHealth } = await import("../src/lib/paper/queries.ts");
+  const [first, second] = await paperHealth();
+  assert.deepEqual([first.closed, first.unfilled, first.rejected, second.life], [1, 1, 1, 2]);
+  const [claudeView, codex] = await getPaperViews();
+  assert.deepEqual(claudeView.realized, { closed: 1, wins: 1, losses: 0, netCents: 57740 });
+  assert.equal(claudeView.drawdown, 0);
+  assert.equal(codex.realized.closed, 0);
+  assert.equal(codex.pastLives[0].lastEquity, 12.1);
+
   // ── Le journal ne se réécrit pas ──
   await assert.rejects(db.paperFill.update({ where: { id: c[0].id }, data: { price: "0.01" } }), /ajout seul/);
   await assert.rejects(db.paperOrder.delete({ where: { id: exit.id } }), /ajout seul/);

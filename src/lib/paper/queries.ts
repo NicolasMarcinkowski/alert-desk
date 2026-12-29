@@ -4,6 +4,7 @@
 
 import { prisma } from "@/lib/db/client";
 import { IDEA_PROVIDERS, PROVIDER_LABELS, type IdeaProvider } from "@/lib/ideas/providers";
+import { drawdownPct, realized } from "./performance";
 import { PAPER_RULES } from "./rules";
 import { activePortfolio, loadState } from "./store";
 
@@ -35,6 +36,8 @@ export interface PaperView {
   life: number | null;
   startedAt: string | null;
   startCash: number;
+  drawdown: number | null;
+  realized: ReturnType<typeof realized>;
   cash: number;
   /** Dernier relevé du soir */
   mark: { day: string; equity: number; spyEquity: number | null } | null;
@@ -67,6 +70,8 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     life: null,
     startedAt: null,
     startCash: 0,
+    drawdown: null,
+    realized: realized([]),
     cash: 0,
     mark: null,
     marks: [],
@@ -97,7 +102,7 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     prisma.paperMark.findMany({
       where: { portfolioId: portfolio.id },
       orderBy: { day: "desc" },
-      take: 250,
+      select: { day: true, equity: true, spyEquity: true },
     }),
     prisma.paperOrder.findMany({
       where: { portfolioId: portfolio.id },
@@ -117,7 +122,9 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     startCash: portfolio.startCashCents / 100,
     cash: state.cashCents / 100,
     mark: series[series.length - 1] ?? null,
-    marks: series,
+    marks: series.slice(-250),
+    realized: state.realized,
+    drawdown: drawdownPct(portfolio.startCashCents / 100, series),
     allLives: {
       invested: base.pastLives.reduce((s, l) => s + l.startCash, portfolio.startCashCents / 100),
       value: base.pastLives.reduce(
@@ -174,3 +181,24 @@ export async function getPaperViews(): Promise<PaperView[]> {
 }
 
 export const PAPER_START_EUR = PAPER_RULES.startCapitalEur;
+
+/** Comptages de la vie active, sans décisions, montants ni titres. */
+export async function paperHealth() {
+  return Promise.all(IDEA_PROVIDERS.map(async provider => {
+    const portfolio = await activePortfolio(provider);
+    if (!portfolio) return { provider, active: false };
+    const where = { portfolioId: portfolio.id };
+    const [state, last, orders, rejected, unfilled] = await Promise.all([
+      loadState(portfolio),
+      prisma.paperMark.findFirst({ where, orderBy: { day: "desc" }, select: { day: true } }),
+      prisma.paperOrder.count({ where }),
+      prisma.paperOrder.count({ where: { ...where, rejected: { not: null } } }),
+      prisma.paperFill.count({ where: { ...where, outcome: "UNFILLED" } }),
+    ]);
+    return {
+      provider, active: true, version: portfolio.version, life: portfolio.life,
+      lastMark: last?.day ?? null, orders, rejected, unfilled,
+      pending: state.pending.length, open: state.positions.length, closed: state.realized.closed,
+    };
+  }));
+}

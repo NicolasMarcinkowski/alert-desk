@@ -120,3 +120,15 @@ export async function pollRealQuotes(now = Date.now()): Promise<string[]> {
   for (const key of s.seen.keys()) if (!s.contracts.has(key)) s.seen.delete(key);
   return [...moved];
 }
+
+/** Diagnostic admin agrégé. Aucun contrat, cours ou identifiant du titulaire. */
+export async function gatewayHealth(now = Date.now()) {
+  const s = state();
+  const configured = !!process.env.IBKR_OWNER_EMAIL?.trim();
+  const ownerFound = configured && !!s.owner?.id;
+  const requested = s.contracts.size;
+  const text = await readFile(quotesPath(), "utf8").catch(() => null);
+  const quotes = parseOptionQuotes(text ?? "", now);
+  const fresh = [...quotes.keys()].filter(key => s.contracts.has(key)).length;
+  return { configured, ownerFound, requested, snapshotReadable: text !== null, fresh };
+}

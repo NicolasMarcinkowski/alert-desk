@@ -91,6 +91,8 @@ function JournalRow({ line }: { line: PaperJournalLine }) {
 }
 
 function PortfolioCard({ view }: { view: PaperView }) {
+  const { closed, wins, losses, netCents } = view.realized;
+  const valued = !!view.mark || view.positions.length === 0;
   const value = view.mark?.equity ?? view.cash;
   const change = view.startCash > 0 ? ((value - view.startCash) / view.startCash) * 100 : 0;
   const spy =
@@ -119,11 +121,11 @@ function PortfolioCard({ view }: { view: PaperView }) {
           <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
               <dt className="text-xs text-ink-soft">Valeur{view.mark ? ` au ${day(view.mark.day)}` : ""}</dt>
-              <dd className="font-mono text-lg font-semibold">{usd(value)}</dd>
+              <dd className="font-mono text-lg font-semibold">{valued ? usd(value) : "—"}</dd>
             </div>
             <div>
               <dt className="text-xs text-ink-soft">Depuis le départ</dt>
-              <dd className={`font-mono text-lg font-semibold ${pnlClass(change)}`}>{formatSignedPct(change)}</dd>
+              <dd className={`font-mono text-lg font-semibold ${valued ? pnlClass(change) : "text-ink-soft"}`}>{valued ? formatSignedPct(change) : "—"}</dd>
             </div>
             <div>
               <dt className="text-xs text-ink-soft">Même capital en SPY</dt>
@@ -140,7 +142,22 @@ function PortfolioCard({ view }: { view: PaperView }) {
             {`Départ : ${usd(view.startCash)} (${START}) le ${view.startedAt ? day(view.startedAt) : "—"}.`}
             {view.mark ? "" : " Premier relevé après la prochaine clôture."}
           </p>
-          {view.pastLives.length > 0 && (
+          <div className="mt-3 border-t border-edge-soft pt-2 text-xs">
+            <p className="font-medium">Vie en cours · {closed} positions clôturées</p>
+            {closed > 0 && (
+              <p className="mt-1">
+                {wins} gagnantes · {losses} perdantes · {closed - wins - losses} à l’équilibre
+                {" · Net réalisé "}<span className={pnlClass(netCents)}>{usd(netCents / 100)}</span>
+                {" · Moyenne "}{usd(netCents / 100 / closed)}
+              </p>
+            )}
+            <p className="mt-1 text-ink-soft">
+              Baisse maximale depuis un sommet sur les relevés du soir
+              {" "}{view.drawdown === null ? "—" : view.drawdown.toFixed(2) + " %"}
+              {closed < 30 && <span className="text-warn"> · Moins de 30 clôtures</span>}
+            </p>
+          </div>
+          {valued && view.pastLives.length > 0 && (
             <div className="mt-2 rounded-lg border border-edge-soft px-3 py-2 text-xs">
               <p className="text-ink-soft">
                 {"Toutes vies confondues : "}
@@ -218,7 +235,7 @@ export async function PaperPortfolios() {
         Portefeuilles simulés <FreshnessBadge kind="delayed" />
       </h2>
       <p className="mb-3 text-sm text-ink-soft">
-        {`Chaque IA gère ${START} fictifs en options. Ses ordres sont écrits avant d'être exécutés, puis exécutés sur une vraie cotation postérieure à la décision : achat au prix vendeur, revente au prix acheteur, frais déduits. Rien ne peut être modifié après coup, et une faillite reste comptée. Ce n'est pas une recommandation.`}
+        {`Chaque IA gère ${START} fictifs en options. Ses ordres sont distincts des idées conditionnelles. La simulation utilise une chaîne Yahoo différée datée par le sous-jacent, sans horodatage individuel des fourchettes : achat au prix vendeur, revente au prix acheteur, frais déduits. Rien ne peut être modifié après coup, et une faillite reste comptée. Ce n'est pas une recommandation.`}
       </p>
       <div className="grid gap-3 lg:grid-cols-2">
         {views.map((view) => (

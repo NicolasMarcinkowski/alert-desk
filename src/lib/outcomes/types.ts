@@ -42,7 +42,7 @@ export type EntryRule =
   | { kind: "signal_close" }
   | { kind: "next_open" }
   | { kind: "next_session_open" }
-  | { kind: "level_cross"; level: number; windowDays: number };
+  | { kind: "level_cross"; level: number; windowDays: number; validUntil?: string };
 
 export interface SignalInput {
   source: OutcomeSourceKey;

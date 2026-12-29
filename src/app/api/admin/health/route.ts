@@ -1,3 +1,5 @@
+import { gatewayHealth } from "@/lib/plans/real-quotes-job";
+import { paperHealth } from "@/lib/paper/queries";
 import { prisma } from "@/lib/db/client";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 import { engineStatus } from "@/lib/engine/runtime";
@@ -27,6 +29,8 @@ export async function GET(request: Request) {
       engine: engineStatus(),
       // Crons NAS, Yahoo, chaîne d'options, bougies 5 min, issues de signaux
       ops: await getHealthSnapshot(),
+      paper: await paperHealth().catch(() => null),
+      gateway: await gatewayHealth().catch(() => null),
     });
   } catch (e) {
     return Response.json(

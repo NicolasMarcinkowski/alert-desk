@@ -1,7 +1,7 @@
 /** Idées IA — lecture pour les pages (server components). */
 
 import { prisma } from "@/lib/db/client";
-import { nyDay } from "@/lib/marketdata/ny-time";
+import { sessionClose } from "./calendar";
 import { MATCH_WINDOW_MS } from "@/lib/plans/plan";
 import { getIdeasProviders } from "./provider-status";
 import { IDEA_PROVIDERS, isIdeaProvider, PROVIDER_LABELS, type IdeaProvider } from "./providers";
@@ -85,7 +85,6 @@ export async function getIdeas(userId: string): Promise<IdeasOverview> {
   const ruleOfIdea = new Map(
     rules.map((r) => [String((r.params as { ideaId?: unknown }).ideaId), r] as const)
   );
-  const today = nyDay(at);
   const followSince = at - MATCH_WINDOW_MS;
 
   return {
@@ -123,7 +122,7 @@ export async function getIdeas(userId: string): Promise<IdeasOverview> {
         stopSpot: Number(i.stopSpot),
         validUntil,
         thesis: i.thesis,
-        open: validUntil >= today && triggered !== true,
+        open: at < sessionClose(validUntil) && triggered !== true,
         triggered,
         followEventId:
           event && event.triggeredAt.getTime() >= followSince ? event.id : null,

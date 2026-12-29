@@ -29,10 +29,11 @@ import { getNextEarnings } from "@/lib/marketdata/earnings";
 import { nyDay } from "@/lib/marketdata/ny-time";
 import { classifyRegime } from "@/lib/marketdata/regime";
 import { ivRankFor } from "@/lib/options/snapshot";
+import { sessionClose } from "./calendar";
 import { registerSignals } from "@/lib/outcomes/repository";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { RULES_UNIVERSE } from "@/lib/rules/all";
-import { promptBlock, recordDecision } from "@/lib/paper/store";
+import { activePortfolio, initialFx, promptBlock, recordDecision } from "@/lib/paper/store";
 import { ideasModel, proposeIdeas, type ProposeIdeas } from "./model";
 import { ideaNote } from "./note";
 import { PROMPT_VERSION, SYSTEM_PROMPT, userMessage } from "./prompt";
@@ -409,7 +410,11 @@ export async function runIdeas(
   }
 
   const { kept, rejected } = validateIdeas(result.ideas, { today, snapshots, openSymbols });
-  const ideas = await prisma.$transaction(async (tx) => {
+  // Le change est la seule lecture réseau nécessaire au premier ordre.
+  const hasOrders = result.opens?.length || result.closes?.length;
+  const fx = hasOrders && !(await activePortfolio(provider)) ? await initialFx() : undefined;
+  const decidedAt = Date.now();
+  const saved = await prisma.$transaction(async (tx) => {
     const { count } = await tx.ideaRun.updateMany({
       where: run,
       data: {
@@ -452,8 +457,7 @@ export async function runIdeas(
             rearmMode: "MANUAL", // une entrée franchie = une notification
             notifyTelegram: true,
             notifyDiscord: true,
-            // Fin de la dernière séance de validité (22:00 UTC, après la clôture US)
-            expiresAt: new Date(`${idea.validUntil}T22:00:00Z`),
+            expiresAt: new Date(sessionClose(idea.validUntil)),
             params: {
               managedBy: "ideas",
               ideaId: row.id,
@@ -463,38 +467,37 @@ export async function runIdeas(
         });
       }
     }
-    return created;
+    // Mesure commune des issues : entrée au franchissement du niveau, dans la fenêtre de validité
+    await registerSignals(
+      created.map(({ id, idea }) => ({
+        source: "IDEAS" as const,
+        signalId: id,
+        symbol: idea.symbol,
+        strategyKey: strategyKey(provider),
+        strategyVersion: PROMPT_VERSION,
+        direction: idea.direction === "CALL" ? (1 as const) : (-1 as const),
+        detectedAt: decidedAt,
+        entry: { kind: "level_cross" as const, level: idea.entryLevel, windowDays: idea.validDays, validUntil: idea.validUntil },
+        costBps: DEFAULT_COST_BPS,
+        context: { model: result.model, target: idea.targetSpot, stop: idea.stopSpot },
+      })),
+      spy,
+      { tx }
+    );
+
+    // Portefeuille simulé : les ordres s'écrivent maintenant, datés de cet
+    // instant. Le moteur les exécutera plus tard, sur une cotation postérieure.
+    await recordDecision({
+      provider,
+      day: today,
+      decidedAt,
+      opens: result.opens ?? [],
+      closes: result.closes ?? [],
+      lastClose: new Map([...snapshots].map(([symbol, s]) => [symbol, s.close])),
+    }, tx, fx);
+    return true;
   });
-  if (!ideas) return SETTLED;
-
-  // Mesure commune des issues : entrée au franchissement du niveau, dans la fenêtre de validité
-  await registerSignals(
-    ideas.map(({ id, idea }) => ({
-      source: "IDEAS" as const,
-      signalId: id,
-      symbol: idea.symbol,
-      strategyKey: strategyKey(provider),
-      strategyVersion: PROMPT_VERSION,
-      direction: idea.direction === "CALL" ? (1 as const) : (-1 as const),
-      detectedAt: now,
-      entry: { kind: "level_cross" as const, level: idea.entryLevel, windowDays: idea.validDays },
-      costBps: DEFAULT_COST_BPS,
-      context: { model: result.model, target: idea.targetSpot, stop: idea.stopSpot },
-    })),
-    spy
-  );
-
-  // Portefeuille simulé : les ordres s'écrivent maintenant, datés de cet
-  // instant. Le moteur les exécutera plus tard, sur une cotation postérieure.
-  // Un échec ici ne défait pas le passage.
-  await recordDecision({
-    provider,
-    day: today,
-    decidedAt: Date.now(),
-    opens: result.opens ?? [],
-    closes: result.closes ?? [],
-    lastClose: new Map([...snapshots].map(([symbol, s]) => [symbol, s.close])),
-  }).catch((e) => console.error("[paper] décision du jour :", e));
+  if (!saved) return SETTLED;
 
   return { status: "done", proposed: result.ideas.length, kept: kept.length, rejected };
 }

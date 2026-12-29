@@ -7,6 +7,7 @@
  * mis à jour (la base le refuse).
  */
 
+import { realized } from "./performance";
 import { prisma } from "@/lib/db/client";
 import type { Prisma } from "@/generated/prisma";
 import type { IdeaProvider } from "@/lib/ideas/providers";
@@ -75,6 +76,7 @@ export interface PaperState {
   cashCents: number;
   positions: PaperPosition[];
   pending: PendingOrder[];
+  realized: ReturnType<typeof realized>;
 }
 
 function toRow(p: {
@@ -98,8 +100,8 @@ function toRow(p: {
 }
 
 /** Vie en cours de cet auteur, ou null. */
-export async function activePortfolio(provider: string): Promise<PaperPortfolioRow | null> {
-  const row = await prisma.paperPortfolio.findFirst({
+export async function activePortfolio(provider: string, db: Prisma.TransactionClient = prisma): Promise<PaperPortfolioRow | null> {
+  const row = await db.paperPortfolio.findFirst({
     where: { provider, endedAt: null },
     orderBy: { life: "desc" },
   });
@@ -118,14 +120,19 @@ export async function activePortfolios(): Promise<PaperPortfolioRow[]> {
  * Ouvre une vie : 1 000 € convertis en dollars au cours du moment. Si le cours
  * du change manque, la conversion se fait à parité (le taux retenu est écrit).
  */
-export async function openPortfolio(provider: string): Promise<PaperPortfolioRow> {
-  const existing = await activePortfolio(provider);
-  if (existing) return existing;
+export async function initialFx() {
   const usdToEur = await usdToBase("EUR").catch(() => 1);
-  const eurToUsd = usdToEur > 0 ? 1 / usdToEur : 1;
-  const lives = await prisma.paperPortfolio.count({ where: { provider } });
+  return usdToEur > 0 ? 1 / usdToEur : 1;
+}
+
+export async function openPortfolio(provider: string, db: Prisma.TransactionClient = prisma, fx?: number): Promise<PaperPortfolioRow> {
+  const existing = await activePortfolio(provider, db);
+  if (existing) return existing;
+  if (db !== prisma && fx === undefined) throw new Error("Cours initial manquant");
+  const eurToUsd = fx ?? await initialFx();
+  const lives = await db.paperPortfolio.count({ where: { provider } });
   try {
-    const row = await prisma.paperPortfolio.create({
+    const row = await db.paperPortfolio.create({
       data: {
         provider,
         life: lives + 1,
@@ -136,6 +143,7 @@ export async function openPortfolio(provider: string): Promise<PaperPortfolioRow
     });
     return toRow(row);
   } catch (e) {
+    if (db !== prisma) throw e;
     // Deux ouvertures en même temps : la contrainte (auteur, vie) n'en garde qu'une
     const raced = await activePortfolio(provider);
     if (raced) return raced;
@@ -143,13 +151,13 @@ export async function openPortfolio(provider: string): Promise<PaperPortfolioRow
   }
 }
 
-export async function loadState(portfolio: PaperPortfolioRow): Promise<PaperState> {
+export async function loadState(portfolio: PaperPortfolioRow, db: Prisma.TransactionClient = prisma): Promise<PaperState> {
   const [orders, fills] = await Promise.all([
-    prisma.paperOrder.findMany({
+    db.paperOrder.findMany({
       where: { portfolioId: portfolio.id },
       orderBy: { decidedAt: "asc" },
     }),
-    prisma.paperFill.findMany({
+    db.paperFill.findMany({
       where: { portfolioId: portfolio.id },
       orderBy: { filledAt: "asc" },
     }),
@@ -201,7 +209,12 @@ export async function loadState(portfolio: PaperPortfolioRow): Promise<PaperStat
       contracts: o.contracts,
       closesFillId: o.closesFillId,
     }));
-  return { portfolio, cashCents, positions, pending };
+  return {
+    portfolio, cashCents, positions, pending,
+    realized: realized(fills.map(f => ({
+      id: f.id, outcome: f.outcome, closesFillId: f.closesFillId, deltaCents: cents(f.cashDelta),
+    }))),
+  };
 }
 
 /** Sous-jacents à suivre en direct : positions ouvertes et ordres en attente. */
@@ -227,15 +240,15 @@ export async function recordDecision(input: {
   opens: readonly ProposedOpen[];
   closes: readonly ProposedClose[];
   lastClose: ReadonlyMap<string, number>;
-}): Promise<{ kept: number; rejected: number }> {
+}, db: Prisma.TransactionClient = prisma, fx?: number): Promise<{ kept: number; rejected: number }> {
   if (input.opens.length === 0 && input.closes.length === 0) return { kept: 0, rejected: 0 };
-  const portfolio = await openPortfolio(input.provider);
-  const already = await prisma.paperOrder.count({
+  const portfolio = await openPortfolio(input.provider, db, fx);
+  const already = await db.paperOrder.count({
     where: { portfolioId: portfolio.id, runDay: input.day, origin: "AI" },
   });
   if (already > 0) return { kept: 0, rejected: 0 };
 
-  const state = await loadState(portfolio);
+  const state = await loadState(portfolio, db);
   const decision = validateDecision(input.opens, input.closes, {
     today: input.day,
     lastClose: input.lastClose,
@@ -265,7 +278,7 @@ export async function recordDecision(input: {
     reason: clip(o.reason),
     ...extra,
   });
-  await prisma.paperOrder.createMany({
+  await db.paperOrder.createMany({
     data: [
       ...decision.closes.map((c) => ({
         ...base,

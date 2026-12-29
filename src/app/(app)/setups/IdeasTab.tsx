@@ -1,3 +1,4 @@
+import { followedResults } from "@/lib/ideas/results";
 import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { getIdeas, type IdeaView } from "@/lib/ideas/queries";
@@ -56,6 +57,7 @@ export async function IdeasTab() {
   const { at, subscribed, providers, window, lastAnalyses, ideas } = await getIdeas(
     session!.user.id
   );
+  const results = await followedResults(session!.user.id);
   const current = ideas.filter((i) => i.open || i.followEventId);
   const past = ideas.filter((i) => !current.includes(i));
   const solicited = providers.filter((p) => p.solicited).map((p) => p.label);
@@ -74,7 +76,7 @@ export async function IdeasTab() {
             } au plus trois entrées conditionnelles.`}
         {" L'application contrôle chaque proposition, pose l'alerte d'entrée et mesure le résultat. Aucun avantage n'est prouvé : ce ne sont pas des recommandations. "}
         <Link href="/labo?source=IDEAS" className="text-accent">
-          Résultats mesurés →
+          Sous-jacent simulé · coût aller-retour 0,10 % →
         </Link>
       </aside>
 
@@ -131,6 +133,23 @@ export async function IdeasTab() {
           );
         })}
       </div>
+
+      <section className="space-y-2 rounded-xl border border-edge p-4 text-sm">
+        <h3 className="font-semibold">Mes options suivies · à l’essai</h3>
+        {!results.length && <p>Aucun plan lié à une alerte IA pour le moment.</p>}
+        {results.map(r => (
+          <p key={r.label}>
+            <strong>{r.label}</strong> · {r.closed}/{r.total} plans mesurés
+            {r.closed > 0 && <> · {r.wins} gagnants · net {r.net.toFixed(2)} USD · moyenne {(r.net / r.closed).toFixed(2)} USD</>}
+            {r.closed < 30 && <span className="text-warn"> · échantillon limité</span>}
+          </p>
+        ))}
+        <p className="text-xs text-ink-soft">
+          Trades clôturés du journal en USD, saisis ou confirmés par IBKR, hors exercices et assignations.
+          Les prix exécutés intègrent le spread. Les commissions sont déduites.
+          La sélection et la taille de tes positions influencent le résultat.
+        </p>
+      </section>
 
       <PaperPortfolios />
 

@@ -7,7 +7,20 @@
  * les vies commencées gardent leur version, les résultats ne se mélangent pas.
  */
 
-import { addSessions } from "@/lib/ideas/validate";
+// V1 figée indépendamment du calendrier des idées conditionnelles.
+const DAY_MS = 86_400_000;
+const utc = (day: string) => Date.parse(`${day}T00:00:00Z`);
+
+/** `n` séances après `day`, week-ends sautés (jours fériés non connus). */
+function addSessions(day: string, n: number): string {
+  let ms = utc(day);
+  for (let left = n; left > 0; ) {
+    ms += DAY_MS;
+    const dow = new Date(ms).getUTCDay();
+    if (dow !== 0 && dow !== 6) left--;
+  }
+  return new Date(ms).toISOString().slice(0, 10);
+}
 
 export const PAPER_VERSION = 1;
 

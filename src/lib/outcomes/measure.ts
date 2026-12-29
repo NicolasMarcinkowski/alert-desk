@@ -172,6 +172,9 @@ export function resolveEntry(
   const sessions = new Set<string>();
   for (const b of intraday) {
     if (b.t < detectedAt) continue;
+    if (entry.validUntil && sessions.size < windowDays && nyDay(b.t) > entry.validUntil) {
+      return { status: "INSUFFICIENT_DATA", detail: "séance manquante avant expiration" };
+    }
     sessions.add(nyDay(b.t));
     if (sessions.size > windowDays) {
       return { status: "NOT_TRIGGERED", detail: `niveau ${level} non franchi sous ${windowDays} séance(s)` };

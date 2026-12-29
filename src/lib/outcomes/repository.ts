@@ -85,7 +85,9 @@ export async function registerSignals(
       entryLevel: level === null ? null : level.toFixed(6),
       entryWindowDays: windowDays,
       costBps: input.costBps.toFixed(4),
-      context: input.context as Prisma.InputJsonValue,
+      context: (input.entry.kind === "level_cross" && input.entry.validUntil
+        ? { ...input.context, entryValidUntil: input.entry.validUntil }
+        : input.context) as Prisma.InputJsonValue,
     }));
   });
   let created = 0;
@@ -126,12 +128,15 @@ function entryRuleOf(row: {
   entryRule: string;
   entryLevel: Prisma.Decimal | null;
   entryWindowDays: number;
+  context: Prisma.JsonValue;
 }): EntryRule {
   if (row.entryRule === "level_cross") {
     return {
       kind: "level_cross",
       level: Number(row.entryLevel ?? 0),
       windowDays: row.entryWindowDays,
+      validUntil: row.context && typeof row.context === "object" && !Array.isArray(row.context)
+        && typeof row.context.entryValidUntil === "string" ? row.context.entryValidUntil : undefined,
     };
   }
   return {

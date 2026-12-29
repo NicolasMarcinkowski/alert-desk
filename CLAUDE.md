@@ -90,3 +90,11 @@ Après une évolution fonctionnelle : lancer `node scripts/check-alert-desk-skil
 ## Pistes v2 (cadrées dans le plan initial)
 
 Gateway IBKR live (ib-gateway docker, 2FA hebdo) = nouveau provider à préfixer dans `marketdata/registry.ts` ; nouveaux brokers = valeur d'enum `BrokerType` + module de sync (skill `/new-broker`) ; import CSV Trade Republic ; greeks/IV ; groupement multi-legs ; slippage alerte→entrée (lien AlertEvent→RoundTrip).
+
+### Contrôle des portefeuilles simulés
+
+Le passage DONE, les idées, alertes, issues et ordres simulés sont enregistrés dans une seule transaction. Le change éventuel est lu en amont. Le bilan de la vie active utilise les flux nets des paires achat/revente exécutées, même au-delà des 30 derniers ordres affichés. La baisse maximale porte sur le capital de départ et tous les relevés du soir disponibles. Les fourchettes Yahoo sont datées par le sous-jacent. Les ordres du modèle sont indépendants des idées conditionnelles.
+
+La route admin de santé expose les compteurs paper et gateway, sans contrat ni prix. Un contrat demandé sans cotation récente ne suffit pas à diagnostiquer un défaut d’abonnement. Tests sur PostgreSQL temporaire dans test/check-ideas-db.mjs et test/check-paper-db.mjs.
+
+Les idées conditionnelles passent en version 3 (calendrier NYSE 2026–2028, clôtures anticipées, date limite figée dans context.entryValidUntil). Le portefeuille v1 conserve sa convention de durée initiale. La reprise du lanceur garde ses trois tentatives. Les rappels de date limite sont retentés tant qu’aucun canal ne confirme. Le bilan personnel des plans liés aux alertes IA reprend le net du journal USD par auteur et version.

@@ -12,7 +12,7 @@
 import { PAPER_RULES as P } from "@/lib/paper/rules";
 import { IDEA_RULES as R } from "./validate";
 
-export const PROMPT_VERSION = 2;
+export const PROMPT_VERSION = 3;
 
 export const SYSTEM_PROMPT = `Tu es l'analyste d'un pupitre de trading personnel. Chaque matin, avant l'ouverture américaine, tu lis un tableau de vingt titres (clôtures journalières et indicateurs déjà calculés) et tu proposes au plus ${R.maxIdeas} idées d'entrée conditionnelle pour un acheteur d'options qui tient sa position quelques séances.
 

@@ -124,10 +124,20 @@ try {
 
   // 6. Deux dépôts de la même réponse en même temps : idées et alertes écrites une seule fois
   const answer = { provider: "claude", model: "grand-modele (Claude Code)", summary: "Tendance intacte.", ideas: [idea], inputTokens: 4302, outputTokens: 150 };
+  await db.paperPortfolio.create({ data: { provider: "claude", life: 1, version: 1, startCash: "1000", startFx: "1" } });
+  answer.opens = [{ symbol: "SPY", right: "CALL", expiryDays: 14, moneyness: "ATM",
+    contracts: 1, stopSpot: 200, targetSpot: 210, exitDays: 3, reason: "Tendance intacte." }];
+  // Échec de la dernière écriture dans la base éphémère. Le même dépôt reste possible.
+  await test.query("ALTER TABLE app.paper_orders ADD CONSTRAINT essai CHECK (false)");
+  await assert.rejects(runner({ answer }), /essai|constraint/i);
+  assert.equal((await row("claude")).status, "PENDING");
+  assert.deepEqual([await db.idea.count(), await db.alertRule.count(), await db.signalOutcome.count()], [0, 0, 0]);
+  await test.query("ALTER TABLE app.paper_orders DROP CONSTRAINT essai");
   const deposits = await Promise.all([runner({ answer }), runner({ answer })]);
   assert.deepEqual(deposits.map((d) => d.status).sort(), ["done", "skipped"]);
   assert.deepEqual([await db.idea.count(), await db.alertRule.count()], [1, 1]);
   assert.equal(await db.signalOutcome.count({ where: { source: "IDEAS", strategyKey: "idee_ia_claude" } }) > 0, true);
+  assert.equal(await db.paperOrder.count(), 1);
   const claudeRun = await row("claude");
   assert.deepEqual([claudeRun.status, claudeRun.attempts, claudeRun.proposed, claudeRun.model], ["DONE", 1, 1, "grand-modele (Claude Code)"]);
   r = await runner({ claim: true, provider: "claude" });
