@@ -158,8 +158,8 @@ try {
   assert.deepEqual(sentTo(), ["discord:both", "discord:disc", "telegram:both", "telegram:tele"], "ni « none », ni son abonnement au Radar");
   for (const c of calls) {
     assert.deepEqual(c.text.split("\n").slice(0, 2), [
-      "À l’essai · NVDA · cassure haussière",
-      "Niveau 102,00 $ encore franchi à +1 min · cours 103,40 $ · FIGÉ à 10:01:01 à New York",
+      "NVDA · Hausse du titre · à l’essai",
+      "Après 1 min, 103,40 $ toujours au-dessus de 102,00 $ · FIGÉ à 10:01:01 à New York",
     ]);
   }
   // Cinq instants distincts, dans l'ordre : transaction, détection, confirmation, tentative, acceptation

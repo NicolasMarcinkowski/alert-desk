@@ -1,3 +1,4 @@
+import type { Potential } from "./potential";
 /** Idées IA — lecture pour les pages (server components). */
 
 import { prisma } from "@/lib/db/client";
@@ -24,6 +25,7 @@ export interface IdeaView {
   /** yyyy-mm-dd */
   validUntil: string;
   thesis: string;
+  potential: Potential | null;
   /** L'entrée est encore surveillée */
   open: boolean;
   /** L'alerte d'entrée de l'utilisateur a tiré (null s'il n'était pas inscrit) */
@@ -82,6 +84,15 @@ export async function getIdeas(userId: string): Promise<IdeasOverview> {
     }),
   ]);
 
+  const reports = await prisma.signalOutcome.findMany({
+    where: { source: "IDEAS", origin: "LIVE", horizon: "1h",
+      signalId: { in: ideas.map(i => i.id) } },
+    select: { signalId: true, context: true },
+  });
+  const studies = new Map(reports.map(row => {
+    const data = (row.context as { potential?: Potential } | null)?.potential;
+    return [row.signalId, data?.version === 1 ? data : null] as const;
+  }));
   const ruleOfIdea = new Map(
     rules.map((r) => [String((r.params as { ideaId?: unknown }).ideaId), r] as const)
   );
@@ -122,6 +133,7 @@ export async function getIdeas(userId: string): Promise<IdeasOverview> {
         stopSpot: Number(i.stopSpot),
         validUntil,
         thesis: i.thesis,
+        potential: studies.get(i.id) ?? null,
         open: at < sessionClose(validUntil) && triggered !== true,
         triggered,
         followEventId:

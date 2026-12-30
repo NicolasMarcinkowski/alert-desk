@@ -60,9 +60,9 @@ export function breakoutMessage(
   check: { price: number; at: number }
 ): string {
   return [
-    `À l’essai · ${d.symbol} · cassure ${d.direction > 0 ? "haussière" : "baissière"}`,
-    `Niveau ${usd(d.level)} encore franchi à +1 min · cours ${usd(check.price)} · FIGÉ à ${NY_CLOCK.format(check.at)} à New York`,
-    "Filtre local favorable · simulation sur le sous-jacent, pas une recommandation · voir Opportunités",
+    `${d.symbol} · ${d.direction > 0 ? "Hausse" : "Baisse"} du titre · à l’essai`,
+    `Après 1 min, ${usd(check.price)} toujours ${d.direction > 0 ? "au-dessus de" : "sous"} ${usd(d.level)} · FIGÉ à ${NY_CLOCK.format(check.at)} à New York`,
+    "Cassure des 30 premières minutes · Aucun contrat d’option sélectionné.",
   ].join("\n");
 }
 

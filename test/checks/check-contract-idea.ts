@@ -53,19 +53,19 @@ const idea = { right: "CALL" as const, expiry: "2026-12-29", strike: 678, ask: 1
 check(
   "message complet",
   radarMessage({ symbol: "QQQ", direction: 1, patterns: ["Cassure ouverture"], minutes: 5, price: 677.01, volume: 4.5, invalid: 675.8, contract: idea }),
-  "QQQ 12/29 678C @ 1.85 (~15 min) · à l'essai\nCasse le plus haut des 30 premières minutes, volume ×4,5\n×2 si QQQ +0,6 %, ×3 si +1,1 % dans l'heure · invalide sous 675,80"
+  "QQQ · Option CALL (hausse) · à l’essai\nPrix d’exercice 678,00 $ · Échéance 29/12/2026\nPrime vendeur 1,85 $ · 185,00 $ pour 100 actions hors frais (~15 min)\nQQQ à 677,01 $ (FIGÉ) · Casse le plus haut des 30 premières minutes · Volume 4,5 fois la moyenne à cette heure\nScénario invalidé si QQQ passe sous 675,80 $\nPrime estimée à 1 h, volatilité stable · ×2 pour +0,61 % sur QQQ · ×3 pour +1,07 % sur QQQ"
 );
 check(
   "baisse sans contrat coté",
   radarMessage({ symbol: "TSLA", direction: -1, patterns: ["Cassure 20 bougies"], minutes: 5, price: 381.07, volume: 1.5, invalid: 382.4, contract: null }),
-  "TSLA baisse à 381,07 $ (contrat non coté) · à l'essai\nCasse son plus bas des 20 dernières bougies de 5 min, volume ×1,5\nInvalide au-dessus de 382,40"
+  "TSLA · Baisse du titre · à l’essai · Aucun contrat coté\nTSLA à 381,07 $ (FIGÉ) · Casse son plus bas des 20 dernières bougies de 5 min · Volume 1,5 fois la moyenne à cette heure\nScénario invalidé si TSLA passe au-dessus de 382,40 $"
 );
 check(
   "put, deux figures, un seul multiple atteignable",
   radarMessage({ symbol: "META", direction: -1, patterns: ["Franchissement VWAP", "Sortie de compression"], minutes: 15, price: 726.75, volume: 1.6, invalid: null, contract: { right: "PUT", expiry: "2027-01-02", strike: 722.5, ask: 0.91, moves: [{ multiple: 2, pct: -0.84 }, { multiple: 3, pct: null }] } }),
-  "META 01/02 722.5P @ 0.91 (~15 min) · à l'essai\nRepasse sous son prix moyen du jour et sort par le bas d'une fourchette étroite, volume ×1,6\n×2 si META −0,8 % dans l'heure"
+  "META · Option PUT (baisse) · à l’essai\nPrix d’exercice 722,50 $ · Échéance 02/01/2027\nPrime vendeur 0,91 $ · 91,00 $ pour 100 actions hors frais (~15 min)\nMETA à 726,75 $ (FIGÉ) · Repasse sous son prix moyen du jour et sort par le bas d'une fourchette étroite · Volume 1,6 fois la moyenne à cette heure\nPrime estimée à 1 h, volatilité stable · ×2 pour −0,84 % sur META"
 );
-check("figure inconnue : son nom, tel quel", radarMessage({ symbol: "SPY", direction: 1, patterns: ["Figure nouvelle"], minutes: 5, price: 737, volume: 2, invalid: null, contract: null }).split("\n")[1], "Figure nouvelle, volume ×2,0");
+check("figure inconnue : son nom, tel quel", radarMessage({ symbol: "SPY", direction: 1, patterns: ["Figure nouvelle"], minutes: 5, price: 737, volume: 2, invalid: null, contract: null }).split("\n")[1], "SPY à 737,00 $ (FIGÉ) · Figure nouvelle · Volume 2,0 fois la moyenne à cette heure");
 
 if (failures > 0) {
   console.error(`\n${failures} contrôle(s) en échec`);

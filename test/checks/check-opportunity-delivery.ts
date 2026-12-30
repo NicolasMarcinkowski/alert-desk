@@ -18,14 +18,14 @@ function check(label: string, got: unknown, want: unknown) {
 // 8 juil. 2026 14:01:02 UTC = 10:01:02 à New York (heure d'été)
 const at = Date.parse("2026-07-08T14:01:02Z");
 check("cassure haussière", breakoutMessage({ symbol: "NVDA", direction: 1, level: 102 }, { price: 103.456, at }).split("\n"), [
-  "À l’essai · NVDA · cassure haussière",
-  "Niveau 102,00 $ encore franchi à +1 min · cours 103,46 $ · FIGÉ à 10:01:02 à New York",
-  "Filtre local favorable · simulation sur le sous-jacent, pas une recommandation · voir Opportunités",
+  "NVDA · Hausse du titre · à l’essai",
+  "Après 1 min, 103,46 $ toujours au-dessus de 102,00 $ · FIGÉ à 10:01:02 à New York",
+  "Cassure des 30 premières minutes · Aucun contrat d’option sélectionné.",
 ]);
 // 5 janv. 2027 15:30:00 UTC = 10:30:00 à New York (heure d'hiver)
 check("cassure baissière, heure d'hiver", breakoutMessage({ symbol: "SPY", direction: -1, level: 598.5 }, { price: 597.9, at: Date.parse("2027-01-05T15:30:00Z") }).split("\n").slice(0, 2), [
-  "À l’essai · SPY · cassure baissière",
-  "Niveau 598,50 $ encore franchi à +1 min · cours 597,90 $ · FIGÉ à 10:30:00 à New York",
+  "SPY · Baisse du titre · à l’essai",
+  "Après 1 min, 597,90 $ toujours sous 598,50 $ · FIGÉ à 10:30:00 à New York",
 ]);
 
 // --- Réponse du service

@@ -139,7 +139,7 @@ try {
   assert.equal(r.stage, "FORMING");
   assert.deepEqual([r.contract.right, r.contract.strike, r.contract.expiry, r.contract.ask], ["CALL", 102, "2026-12-30", 0.55], "contrat de la règle : échéance du lendemain, un rang hors de la monnaie");
   assert.deepEqual([kinds("owner"), kinds("radar"), kinds("tg")], [["post"], ["post"], []], "abonnés Discord des Opportunités et du radar servis, pas l'abonné Telegram");
-  assert.match(of("owner")[0].text, /^EN FORMATION · QQQ 12\/30 102C @ 0\.55 \(~15 min\) · à l'essai\nQQQ approche du plus haut de l'ouverture \(101,00\), cours 100,70/);
+  assert.match(of("owner")[0].text, /^EN FORMATION · QQQ · Option CALL[^\n]*\nPrix d’exercice 102,00 \$ · Échéance 30\/12\/2026\nPrime vendeur 0,55 \$ · 55,00 \$ pour 100 actions hors frais \(~15 min\)\nQQQ approche du plus haut de l'ouverture \(101,00\), cours 100,70/);
   await tick("10:03:00", 100.9);
   assert.equal(of("owner").length, 1, "pas de second message pendant l'approche");
 
@@ -161,9 +161,9 @@ try {
   assert.equal(calls.chain - chainCalls, 1, "contrat déjà choisi : une seule lecture de chaîne");
   assert.deepEqual(kinds("owner"), ["post", "edit", "edit"]);
   assert.ok(of("owner").every((d) => d.id === "owner-1"), "un seul message, réécrit");
-  assert.match(of("owner")[1].text, /^DÉCLENCHÉ · QQQ 12\/30 102C @ 0\.55 /, "premier envoi : l'état, avec la prime déjà connue");
-  assert.match(of("owner")[2].text, /^DÉCLENCHÉ · QQQ 12\/30 102C @ 0\.65 \(~15 min\) · à l'essai\nQQQ casse le plus haut de l'ouverture \(101,00\) à 101,05\n/, "second envoi : la prime du moment");
-  assert.match(of("owner")[2].text, /échec si une minute finit sous 101,00$/);
+  assert.match(of("owner")[1].text, /^DÉCLENCHÉ · QQQ · Option CALL[^\n]*\nPrix d’exercice 102,00 \$ · Échéance 30\/12\/2026\nPrime vendeur 0,55 \$ · 55,00 \$ pour 100 actions hors frais /, "premier envoi : l'état, avec la prime déjà connue");
+  assert.match(of("owner")[2].text, /^DÉCLENCHÉ · QQQ · Option CALL[^\n]*\nPrix d’exercice 102,00 \$ · Échéance 30\/12\/2026\nPrime vendeur 0,65 \$ · 65,00 \$ pour 100 actions hors frais \(~15 min\)\nQQQ casse le plus haut de l'ouverture \(101,00\) à 101,05\n/, "second envoi : la prime du moment");
+  assert.match(of("owner")[2].text, /Scénario invalidé si QQQ clôture une minute sous 101,00 \$/);
   const outcomes = await db.signalOutcome.findMany({ where: { signalId: r.id } });
   assert.deepEqual([...new Set(outcomes.map((o) => `${o.source}/${o.strategyKey}/${o.origin}`))], ["OPPORTUNITY/escalier_ouverture/LIVE"]);
   assert.deepEqual(outcomes.map((o) => o.horizon).sort(), ["15m", "1h"]);
@@ -180,8 +180,8 @@ try {
   let last = of("owner").at(-1).text.split("\n");
   assert.match(last[0], /^ÉCHOUÉ · /);
   // Primes relevées côté acheteur pour 0,65 payé : 0,60 puis 0,40
-  assert.equal(last.at(-2), "+10 min : tient (101,40) · option 0.60, soit ×0,92");
-  assert.equal(last.at(-1), "+13 min : échoué, une minute a fini sous le niveau (100,80) · option 0.40, soit ×0,62");
+  assert.equal(last.at(-2), "+10 min : tient (101,40) · Prime acheteur 0,60 $ (hors frais)");
+  assert.equal(last.at(-1), "+13 min : échoué, une minute a fini sous le niveau (100,80) · Prime acheteur 0,40 $ (hors frais)");
   assert.equal(r.contract.quotes.length, 4, "une prime relevée à chaque marche");
   assert.deepEqual(Object.keys(r.messages).sort(), ["owner", "radar"]);
   await tick("10:18:00", 101.6);
@@ -193,7 +193,7 @@ try {
   failures.push({ user: "owner", method: "POST", status: 429 });
   await tick("10:21:00", 99.9);
   assert.deepEqual(kinds("owner").slice(before), ["POST 429", "post"], "429 à la création : attente demandée, puis envoi");
-  assert.match(of("owner").at(-1).text, /^DÉCLENCHÉ · QQQ 12\/30 99P @ 0\.55 /);
+  assert.match(of("owner").at(-1).text, /^DÉCLENCHÉ · QQQ · Option PUT[^\n]*\nPrix d’exercice 99,00 \$ · Échéance 30\/12\/2026\nPrime vendeur 0,55 \$ · 55,00 \$ pour 100 actions hors frais /);
   const first = (await row(-1)).messages.owner;
 
   // L'écriture du franchissement est perdue (comme après une coupure de la base) : la suite la répare
@@ -206,7 +206,7 @@ try {
   assert.deepEqual([r.stage, r.triggeredAt.getTime(), Number(r.triggerPrice), r.checks.length], ["HELD", at("10:21:00"), 99.9, 1], "franchissement réécrit avec son constat");
   assert.deepEqual(kinds("owner").slice(before31), ["PATCH 404", "POST 500", "post"], "message disparu, envoi du remplaçant en panne, puis remis");
   assert.notEqual(r.messages.owner, first, "le nouveau message est gardé pour la suite");
-  assert.match(of("owner").at(-1).text, /^TIENT · [\s\S]*\+10 min : tient \(99,50\) · option 0\.50, soit ×0,91$/);
+  assert.match(of("owner").at(-1).text, /^TIENT · [\s\S]*\+10 min : tient \(99,50\) · Prime acheteur 0,50 \$ \(hors frais\)$/);
   assert.equal(of("owner").at(-1).id, r.messages.owner);
 
   // Panne de Discord pendant tout le dernier constat : repris au passage d'horloge suivant
@@ -220,7 +220,7 @@ try {
   await stairsSettled();
   last = of("owner").at(-1);
   assert.deepEqual([last.kind, last.id], ["edit", r.messages.owner]);
-  assert.match(last.text, /^TIENT · [\s\S]*\+20 min : tient \(99,40\) · option 0\.50, soit ×0,91$/);
+  assert.match(last.text, /^TIENT · [\s\S]*\+20 min : tient \(99,40\) · Prime acheteur 0,50 \$ \(hors frais\)$/);
   const settled = discord.length;
   stairsTick(now);
   await stairsSettled();
@@ -236,7 +236,7 @@ try {
   assert.deepEqual([nvda.stage, nvda.closedReason, nvda.held], ["CLOSED", "interrupted", null]);
   last = of("owner").at(-1);
   assert.deepEqual([last.kind, last.id], ["edit", "ancien"]);
-  assert.match(last.text, /^SANS SUITE · NVDA \(contrat non coté\) · à l'essai\n[\s\S]*Suivi interrompu : l'app a redémarré, la suite n'a pas été observée\.$/);
+  assert.match(last.text, /^SANS SUITE · NVDA · Titre seul · à l’essai · Aucun contrat coté\n[\s\S]*Suivi interrompu : l'app a redémarré, la suite n'a pas été observée\.$/);
   assert.equal(await db.stairEvent.count({ where: { stage: { in: ["FORMING", "TRIGGERED"] } } }), 0, "aucun escalier laissé en cours");
 
   // ── Titre hors de la liste suivie : ignoré ──

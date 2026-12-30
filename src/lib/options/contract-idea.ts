@@ -148,25 +148,21 @@ export function ideaExpiry(expirations: readonly number[], today: string): numbe
   return pickExpiry(expirations, today, INTRADAY_CONTRACT.minDays);
 }
 
-const fr1 = (n: number) =>
-  n.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const dollars = (x: number) => x.toFixed(2).replace(".", ",") + " $";
 
-/** « QQQ 12/29 678C @ 1.85 » : le format d'un appel d'option (mois/jour à l'américaine). */
 export function contractLabel(symbol: string, idea: Pick<ContractIdea, "right" | "expiry" | "strike" | "ask">): string {
-  const expiry = `${idea.expiry.slice(5, 7)}/${idea.expiry.slice(8, 10)}`;
-  return `${symbol} ${expiry} ${idea.strike}${idea.right === "CALL" ? "C" : "P"} @ ${idea.ask.toFixed(2)}`;
+  const expiry = idea.expiry.split("-").reverse().join("/");
+  const side = idea.right === "CALL" ? "CALL (hausse)" : "PUT (baisse)";
+  return [
+    `${symbol} · Option ${side} · à l’essai`,
+    `Prix d’exercice ${dollars(idea.strike)} · Échéance ${expiry}`,
+    `Prime vendeur ${dollars(idea.ask)} · ${dollars(idea.ask * 100)} pour 100 actions hors frais`,
+  ].join("\n");
 }
 
-/** « ×2 si QQQ +0,6 %, ×3 si +1,1 % dans l'heure » — le titre n'est nommé qu'une fois ; vide si rien n'est atteignable. */
 export function movesLabel(symbol: string, moves: ContractIdea["moves"]): string {
-  const reachable = moves.filter((m) => m.pct !== null);
-  if (reachable.length === 0) return "";
-  return (
-    reachable
-      .map(
-        (m, i) =>
-          `×${m.multiple} si ${i === 0 ? `${symbol} ` : ""}${m.pct! > 0 ? "+" : "−"}${fr1(Math.abs(m.pct!))} %`
-      )
-      .join(", ") + " dans l'heure"
-  );
+  const examples = moves.flatMap(({ multiple, pct }) => pct === null ? [] : [
+    `×${multiple} pour ${pct > 0 ? "+" : "−"}${Math.abs(pct).toFixed(2).replace(".", ",")} % sur ${symbol}`,
+  ]);
+  return examples.length ? "Prime estimée à 1 h, volatilité stable · " + examples.join(" · ") : "";
 }

@@ -49,8 +49,8 @@ function levelName(kind: LevelKind, direction: 1 | -1): string {
 export function stairMessage(v: StairView): string {
   const { contract, symbol } = v;
   const head = contract
-    ? `${contractLabel(symbol, contract)}${contract.live ? "" : " (~15 min)"}`
-    : `${symbol} (contrat non coté)`;
+    ? `${contractLabel(symbol, contract)}${contract.live ? " (LIVE)" : " (~15 min)"}`
+    : `${symbol} · Titre seul · à l’essai · Aucun contrat coté`;
   const name = `${levelName(v.kind, v.direction)} (${fr(v.level)})`;
   const side = v.direction > 0 ? "sous" : "au-dessus de";
   const sideOfLevel = v.direction > 0 ? "sous le niveau" : "au-dessus du niveau";
@@ -60,19 +60,19 @@ export function stairMessage(v: StairView): string {
       : `${symbol} casse ${name} à ${fr(v.triggerPrice)}`;
   const moves = contract ? movesLabel(symbol, contract.moves) : "";
   const invalid =
-    v.triggerPrice === null ? "" : `échec si une minute finit ${side} ${fr(v.level)}`;
-  const third = [moves, invalid].filter(Boolean).join(" · ");
+    v.triggerPrice === null ? "" : `Scénario invalidé si ${symbol} clôture une minute ${side} ${fr(v.level)} $`;
+  const third = [invalid, moves].filter(Boolean).join("\n");
   const checks = v.checks.map((c) => {
     const option =
       contract && c.optionBid
-        ? ` · option ${c.optionBid.toFixed(2)}, soit ×${fr(c.optionBid / contract.ask)}`
+        ? ` · Prime acheteur ${fr(c.optionBid)} $ (hors frais)`
         : "";
     const verdict = c.held ? "tient" : c.early ? `échoué, une minute a fini ${sideOfLevel}` : "échoué";
     return `+${c.afterMinutes} min : ${verdict} (${fr(c.price)})${option}`;
   });
   const closed = v.stage === "CLOSED" && v.closedReason ? [CLOSED[v.closedReason]] : [];
   return [
-    `${STATUS[v.stage]} · ${head} · à l'essai`,
+    `${STATUS[v.stage]} · ${head}`,
     reason,
     third ? third.charAt(0).toUpperCase() + third.slice(1) : "",
     ...checks,

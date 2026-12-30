@@ -1,10 +1,4 @@
-/**
- * Message d'un signal du radar (PUR) — court, dans le format d'un appel
- * d'option : « QQQ 12/29 678C @ 1.85 », la raison en clair, puis ce qu'il
- * faudrait pour un multiple et ce qui invalide l'idée.
- * Toujours marqué « à l'essai » : aucune figure du radar n'a fait ses preuves.
- */
-
+/** Radar · mouvement du titre et scénario de prime distincts. */
 import { contractLabel, movesLabel, type ContractIdea } from "@/lib/options/contract-idea";
 
 /** Ce que chaque figure veut dire, sans jargon. `up` : signal haussier. */
@@ -54,14 +48,14 @@ export function radarMessage(input: {
   const up = input.direction > 0;
   const { contract } = input;
   const head = contract
-    ? `${contractLabel(input.symbol, contract)} (~15 min)`
-    : `${input.symbol} ${up ? "hausse" : "baisse"} à ${fr(input.price, 2)} $ (contrat non coté)`;
-  const why = `${capital(input.patterns.map((p) => plain(p, up, input.minutes)).join(" et "))}, volume ×${fr(input.volume, 1)}`;
-  const movesText = contract ? movesLabel(input.symbol, contract.moves) : "";
-  const moves = movesText ? [movesText] : [];
-  const invalid =
-    input.invalid === null ? [] : [`invalide ${up ? "sous" : "au-dessus de"} ${fr(input.invalid, 2)}`];
-  return [`${head} · à l'essai`, why, capital([...moves, ...invalid].join(" · "))]
-    .filter(Boolean)
-    .join("\n");
+    ? contractLabel(input.symbol, contract) + " (~15 min)"
+    : `${input.symbol} · ${up ? "Hausse" : "Baisse"} du titre · à l’essai · Aucun contrat coté`;
+  const why = capital(input.patterns.map(p => plain(p, up, input.minutes)).join(" et "));
+  const volume = input.volume > 0 ? ` · Volume ${fr(input.volume, 1)} fois la moyenne à cette heure` : "";
+  return [
+    head,
+    `${input.symbol} à ${fr(input.price, 2)} $ (FIGÉ) · ${why}${volume}`,
+    input.invalid === null ? "" : `Scénario invalidé si ${input.symbol} passe ${up ? "sous" : "au-dessus de"} ${fr(input.invalid, 2)} $`,
+    contract ? movesLabel(input.symbol, contract.moves) : "",
+  ].filter(Boolean).join("\n");
 }

@@ -118,8 +118,8 @@ check("liste vide : rien à faire", validateIdeas([], ctx), { kept: [], rejected
 
 check(
   "consigne de l'alerte d'entrée",
-  ideaNote({ direction: "CALL", symbol: "NVDA", targetSpot: 158, stopSpot: 148, thesis }, "Codex"),
-  `Idée IA à l'essai (Codex) : call NVDA, objectif 158, stop 148. ${thesis}`
+  ideaNote({ direction: "CALL", symbol: "NVDA", targetSpot: 158, stopSpot: 148 }, "Codex"),
+  `NVDA · Hausse du titre · Codex à l’essai\nObjectif 158,00 $ · Stop 148,00 $\nHistorique insuffisant pour juger l’objectif.\nAucun contrat d’option sélectionné. Aucun ordre passé.`
 );
 
 // --- Auteurs et réponse reçue du lanceur externe

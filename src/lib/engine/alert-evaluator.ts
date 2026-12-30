@@ -1,3 +1,4 @@
+import { ideaAlert, readableNote } from "@/lib/ideas/note";
 /**
  * Évaluateur d'alertes — branché sur chaque tick du cache de quotes.
  *
@@ -406,8 +407,12 @@ function computeCondition(
   }
 }
 
-function buildMessage(rule: RuleRuntime, value: number): string {
+function buildMessage(rule: RuleRuntime, value: number, quote: Quote): string {
   const note = typeof rule.params.note === "string" ? rule.params.note : "";
+  if (rule.params.managedBy === "ideas" && note) {
+    const freshness = Date.now() - quote.ts > 30 * 60_000 ? "FIGÉ" : quote.delayed ? "~15 min" : "LIVE";
+    return ideaAlert(readableNote(note), rule.threshold, value, freshness);
+  }
   return note ? `${conditionMessage(rule, value)} · ${note}` : conditionMessage(rule, value);
 }
 
@@ -480,7 +485,7 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
   rule.rearmAtMs = rearmAt.getTime();
   if (finalState === "COOLDOWN") state().recrossSeen.delete(rule.id);
 
-  const message = buildMessage(rule, value);
+  const message = buildMessage(rule, value, quote);
   const event = await prisma.alertEvent.create({
     data: {
       alertRuleId: rule.id,

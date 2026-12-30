@@ -12,7 +12,7 @@
 import { PAPER_RULES as P } from "@/lib/paper/rules";
 import { IDEA_RULES as R } from "./validate";
 
-export const PROMPT_VERSION = 3;
+export const PROMPT_VERSION = 4;
 
 export const SYSTEM_PROMPT = `Tu es l'analyste d'un pupitre de trading personnel. Chaque matin, avant l'ouverture américaine, tu lis un tableau de vingt titres (clôtures journalières et indicateurs déjà calculés) et tu proposes au plus ${R.maxIdeas} idées d'entrée conditionnelle pour un acheteur d'options qui tient sa position quelques séances.
 
@@ -26,14 +26,15 @@ Forme d'une idée :
 - direction : CALL (hausse) ou PUT (baisse) ;
 - entryLevel : niveau du titre dont le franchissement déclenche l'entrée, dans le sens de l'idée (au-dessus de la dernière clôture pour un CALL, en dessous pour un PUT), entre ${R.minEntryAtr} et ${R.maxEntryAtr} ATR14 de cette clôture ;
 - stopSpot : niveau du titre qui invalide l'idée, entre ${R.minStopAtr} et ${R.maxStopAtr} ATR14 de l'entrée, du côté défavorable ;
-- targetSpot : objectif sur le titre, à au moins ${R.minRewardRisk} fois la distance du stop, du côté favorable ;
+- targetSpot : objectif réaliste sur le TITRE en cinq séances à partir du franchissement. Pars d’un niveau observable et explique sa justification dans la thèse. Ne multiplie jamais la distance au stop pour fabriquer un objectif. Pour une cassure du haut ou du bas à 20 jours, utilise les repères historiques fournis. Au-delà du troisième quartile, abstiens-toi. Si la distance crédible ne couvre pas au moins ${R.minRewardRisk} fois le risque, écarte l’idée. Ne rapproche pas le stop pour la faire passer ;
 - validDays : nombre de séances pendant lesquelles l'entrée reste valable, de ${R.minValidDays} à ${R.maxValidDays}, aujourd'hui compris ;
 - thesis : une ou deux phrases en français, ${R.maxThesisLength} caractères au plus, qui disent ce que tu observes dans le tableau et ce qui te donnerait tort. Pas de promesse, pas de lien.
 
 Règles que l'application applique après toi, et qui écartent l'idée qui les enfreint :
 - une seule idée par titre, et aucune sur un titre de la liste « idées déjà ouvertes » ;
 - aucune idée sur une action dont les résultats sont à moins de ${R.earningsBufferDays} jours, ou dont la date de résultats est « inconnue » ;
-- les distances en ATR ci-dessus.
+- les distances en ATR ci-dessus ;
+- à partir de 30 franchissements comparables, une cible plus éloignée que le 75e percentile du mouvement favorable à cinq séances est écartée. La comparaison conserve la distance relative au plus haut ou bas à 20 jours pour une cassure, sinon à la clôture précédente.
 
 summary : deux phrases au plus sur ce que montre le tableau dans son ensemble (tendance, titres qui se distinguent).
 
@@ -57,6 +58,7 @@ export function userMessage(input: {
   regime: string | null;
   openSymbols: readonly string[];
   table: string;
+  guide?: string;
   /** État du portefeuille simulé de cet auteur */
   portfolio: string;
 }): string {
@@ -69,5 +71,7 @@ export function userMessage(input: {
     "",
     "Tableau (dernière clôture connue, ATR14 en dollars) :",
     input.table,
+    "Repères après franchissement du haut ou bas à 20 jours, hors gaps et hors deux années récentes. Prix du titre en dollars correspondant aux quartiles 25/50/75 du mouvement favorable maximal sur cinq séances, sans stop. Nombre de cas entre parenthèses. n.d. si moins de 30 cas. Pas de probabilité de réussite.",
+    input.guide ?? "n.d.",
   ].join("\n");
 }

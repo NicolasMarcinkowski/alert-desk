@@ -57,7 +57,7 @@ try {
   const at = (iso) => {
     const now = Date.parse(iso + "Z");
     Date.now = () => now;
-    globalThis.__alertDeskIdeasSnapshot = { day: iso.slice(0, 10), at: now, data: { snapshots, spy: bars } };
+    globalThis.__alertDeskIdeasSnapshot = { day: iso.slice(0, 10), at: now, data: { snapshots, spy: bars, histories: new Map([["SPY", bars]]) } };
     return now;
   };
   const call = async (token, body) => {
@@ -138,6 +138,12 @@ try {
   assert.deepEqual([await db.idea.count(), await db.alertRule.count()], [1, 1]);
   assert.equal(await db.signalOutcome.count({ where: { source: "IDEAS", strategyKey: "idee_ia_claude" } }) > 0, true);
   assert.equal(await db.paperOrder.count(), 1);
+  const outcome = await db.signalOutcome.findFirst({ where: { source: "IDEAS", horizon: "1h" } });
+  assert.equal(outcome.strategyVersion, 4);
+  assert.equal(outcome.context.potential.rows.length, 4);
+  assert.match((await db.alertRule.findFirst()).params.note, /Aucun contrat/);
+  const { getIdeas } = await import("../src/lib/ideas/queries.ts");
+  assert.equal((await getIdeas("owner")).ideas[0].potential.version, 1);
   const claudeRun = await row("claude");
   assert.deepEqual([claudeRun.status, claudeRun.attempts, claudeRun.proposed, claudeRun.model], ["DONE", 1, 1, "grand-modele (Claude Code)"]);
   r = await runner({ claim: true, provider: "claude" });

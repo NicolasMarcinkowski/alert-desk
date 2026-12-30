@@ -1,3 +1,4 @@
+import { IdeaPotential } from "./IdeaPotential";
 import { followedResults } from "@/lib/ideas/results";
 import Link from "next/link";
 import { auth } from "@/lib/auth";
@@ -28,11 +29,13 @@ function IdeaCard({ idea }: { idea: IdeaView }) {
         </span>
       </div>
       <p className="font-mono">
-        Entrée si le titre passe {up ? "au-dessus de" : "sous"} {formatPrice(idea.entryLevel)} · Stop{" "}
+        Seuil du titre {up ? "à la hausse" : "à la baisse"} · {formatPrice(idea.entryLevel)} · Stop{" "}
         {formatPrice(idea.stopSpot)} · Objectif {formatPrice(idea.targetSpot)}
-        <span className="text-ink-soft"> · valable jusqu&apos;au {day(idea.validUntil)}</span>
+        <span className="text-ink-soft"> · Entrée possible jusqu’au {day(idea.validUntil)}</span>
       </p>
       <p className="text-ink-soft">{idea.thesis}</p>
+      <p className="text-xs text-ink-mute">Niveaux du titre · Aucun contrat d’option sélectionné.</p>
+      <IdeaPotential study={idea.potential} />
       {idea.followEventId && (
         <div className="flex justify-end">
           <FollowButton

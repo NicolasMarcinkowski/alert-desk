@@ -35,6 +35,7 @@ import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
 import { RULES_UNIVERSE } from "@/lib/rules/all";
 import { activePortfolio, initialFx, promptBlock, recordDecision } from "@/lib/paper/store";
 import { ideasModel, proposeIdeas, type ProposeIdeas } from "./model";
+import { studyPotential, breakoutGuide, targetRefusal } from "./potential";
 import { ideaNote } from "./note";
 import { PROMPT_VERSION, SYSTEM_PROMPT, userMessage } from "./prompt";
 import { PROVIDER_LABELS, strategyKey, type IdeaProvider } from "./providers";
@@ -83,6 +84,7 @@ const REGIMES: Record<string, string> = {
 
 interface MarketSnapshot {
   snapshots: Map<string, SymbolSnapshot>;
+  histories?: Map<string, Bar[]>;
   spy: Bar[] | null;
 }
 
@@ -119,9 +121,10 @@ async function marketSnapshot(now: number): Promise<MarketSnapshot> {
   }
   const options = await optionsContext(RULES_UNIVERSE.map((u) => u.symbol), now);
   const snapshots = new Map<string, SymbolSnapshot>();
+  const histories = new Map<string, Bar[]>();
   let spy: Bar[] | null = null;
   for (const { symbol, etf } of RULES_UNIVERSE) {
-    const fetched = await fetchDailyBars(symbol);
+    const fetched = await fetchDailyBars(symbol, "10y");
     if (!fetched) continue;
     const bars = completedBars(fetched, now);
     if (symbol === "SPY") spy = bars;
@@ -132,9 +135,12 @@ async function marketSnapshot(now: number): Promise<MarketSnapshot> {
       etf ? null : await getNextEarnings(symbol),
       options.get(symbol) ?? null
     );
-    if (snap) snapshots.set(symbol, snap);
+    if (snap) {
+      snapshots.set(symbol, snap);
+      histories.set(symbol, bars);
+    }
   }
-  const data = { snapshots, spy };
+  const data = { snapshots, spy, histories };
   if (snapshots.size >= MIN_SYMBOLS) {
     globalRef.__alertDeskIdeasSnapshot = { day: today, at: now, data };
   }
@@ -248,6 +254,7 @@ export async function depositAllowed(
 interface Prepared {
   today: string;
   snapshots: Map<string, SymbolSnapshot>;
+  histories?: Map<string, Bar[]>;
   spy: Bar[] | null;
   openSymbols: Set<string>;
   prompt: { system: string; user: string };
@@ -256,7 +263,7 @@ interface Prepared {
 /** Photo du marché et consigne du jour pour cet auteur — aucune écriture, aucun appel de modèle. */
 async function prepare(provider: IdeaProvider, now: number): Promise<Prepared | IdeasRunResult> {
   const today = nyDay(now);
-  const { snapshots, spy } = await marketSnapshot(now);
+  const { snapshots, spy, histories } = await marketSnapshot(now);
   if (snapshots.size < MIN_SYMBOLS) {
     return { status: "skipped", detail: `données de marché insuffisantes (${snapshots.size} titres)` };
   }
@@ -275,12 +282,15 @@ async function prepare(provider: IdeaProvider, now: number): Promise<Prepared | 
       regime,
       openSymbols: [...openSymbols],
       table: snapshotTable([...snapshots.values()]),
+      guide: [...snapshots.keys()].map(symbol =>
+        symbol + " · " + breakoutGuide(histories?.get(symbol) ?? [], today)
+      ).join("\n"),
       portfolio: await promptBlock(provider).catch(
         () => "Portefeuille simulé : état indisponible ce matin, ne passe aucun ordre."
       ),
     }),
   };
-  return { today, snapshots, spy, openSymbols, prompt };
+  return { today, snapshots, spy, histories, openSymbols, prompt };
 }
 
 /** Plafond mensuel : jours de passage de cet auteur ce mois-ci, le jour en cours ne compte pas contre lui-même. */
@@ -362,7 +372,7 @@ export async function runIdeas(
   const prepared = await prepare(provider, now);
   if ("status" in prepared) return prepared;
   if (options.dryRun) return { status: "dry-run", prompt: prepared.prompt };
-  const { today, snapshots, spy, openSymbols, prompt } = prepared;
+  const { today, snapshots, spy, histories, openSymbols, prompt } = prepared;
   if (await monthlyCapReached(provider, today)) {
     return { status: "skipped", detail: CAP_REACHED };
   }
@@ -409,7 +419,16 @@ export async function runIdeas(
     return count === 1 ? { status: "refused", detail: result.detail } : SETTLED;
   }
 
-  const { kept, rejected } = validateIdeas(result.ideas, { today, snapshots, openSymbols });
+  const { kept: candidates, rejected } = validateIdeas(result.ideas, { today, snapshots, openSymbols });
+  const studies = new Map(candidates.map(idea => [
+    idea.symbol,
+    studyPotential(idea, histories?.get(idea.symbol) ?? [], today, snapshots.get(idea.symbol)?.ivAtm ?? null),
+  ]));
+  const kept = candidates.filter(idea => {
+    const reason = targetRefusal(idea, studies.get(idea.symbol) ?? null);
+    if (reason) rejected.push({ symbol: idea.symbol, reason });
+    return !reason;
+  });
   // Le change est la seule lecture réseau nécessaire au premier ordre.
   const hasOrders = result.opens?.length || result.closes?.length;
   const fx = hasOrders && !(await activePortfolio(provider)) ? await initialFx() : undefined;
@@ -461,7 +480,7 @@ export async function runIdeas(
             params: {
               managedBy: "ideas",
               ideaId: row.id,
-              note: ideaNote(idea, PROVIDER_LABELS[provider]),
+              note: ideaNote(idea, PROVIDER_LABELS[provider], studies.get(idea.symbol)),
             },
           },
         });
@@ -479,7 +498,7 @@ export async function runIdeas(
         detectedAt: decidedAt,
         entry: { kind: "level_cross" as const, level: idea.entryLevel, windowDays: idea.validDays, validUntil: idea.validUntil },
         costBps: DEFAULT_COST_BPS,
-        context: { model: result.model, target: idea.targetSpot, stop: idea.stopSpot },
+        context: { potential: studies.get(idea.symbol) ?? null, model: result.model, target: idea.targetSpot, stop: idea.stopSpot },
       })),
       spy,
       { tx }
