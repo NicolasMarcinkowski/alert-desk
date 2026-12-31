@@ -37,3 +37,8 @@ const note = ideaNote({ ...down, symbol: "ABC" }, "Claude", null);
 assert.match(ideaAlert(note, 99.5, 99.4, "LIVE"), /ABC · Baisse du titre.*\nSeuil atteint 99,50 \$ · Cours 99,40 \$ \(LIVE\)/);
 assert.equal(readableNote("Idée IA à l'essai (Claude) : put ABC, objectif 99, stop 104. Ancienne idée."), note);
 console.log("Objectifs historiques et libellés OK");
+assert.equal(five.comparable,76);
+assert.equal(five.successes,76);
+assert.equal(report.obstacle,null);
+assert.equal(studyPotential(far,bars,today,null)!.obstacle,103);
+assert.equal(studyPotential(plan,bars.map((b,i)=>i>=396?{...b,h:120}:b),today,null)!.rows[2].early.comparable,0);

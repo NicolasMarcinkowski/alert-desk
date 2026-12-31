@@ -44,6 +44,13 @@ export function IdeaPotential({ study }: { study: Potential | null }) {
         <p>Franchissements comparables sur ce titre, à même distance relative
           {study.breakout ? " de l’extrême des 20 séances précédentes" : " de la clôture précédente"}.
           {" "}Entrées hors gaps, périodes sans chevauchement pour chaque horizon.</p>
+        {recent.comparable != null && <p>
+          {study.obstacle != null ? (study.breakout ? "Niveau" : "Extrême à 20 séances") + " à franchir à " + formatPrice(study.obstacle) + " (EOD)." : "Pas d’extrême à 20 séances entre entrée et objectif."}
+          {" "}Sur deux ans, avec la même présence ou absence d’obstacle et une volatilité similaire
+          (ATR sur 14 séances rapporté au cours, à ±25 %), objectif avant stop en cinq séances dans
+          {" "}{recent.successes} cas sur {recent.comparable}.
+          {recent.comparable < 30 && <span className="text-warn"> Trop peu de cas pour conclure.</span>}
+        </p>}
         <h4 className="font-semibold text-ink">Repères à 5 séances · EOD</h4>
         {early.levels.length ? (
           <div className="grid gap-2 sm:grid-cols-3">

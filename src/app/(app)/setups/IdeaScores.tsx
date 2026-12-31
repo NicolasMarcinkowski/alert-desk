@@ -36,7 +36,7 @@ function Table({ data, split }: { data: Scores; split?: "regime" | "symbol" }) {
         </thead>
         <tbody>{data.map((r,i) => (
           <tr key={i} className="border-t border-edge-soft">
-            <td className="py-3 pr-4">{author(r.provider)} v{r.prompt}
+            <td className="py-3 pr-4">{author(r.provider)} v{r.prompt} · suivi {r.version}
               {split && <span className="block text-ink-soft">{split === "symbol" ? r.symbol : regime[r.regime]}</span>}
             </td>
             <td>{r.total} / {r.entered}</td>
@@ -69,7 +69,7 @@ export async function IdeaScores() {
             {!data.length ? <p className="text-xs text-ink-soft">En attente des prochaines idées.</p> : <>
               <Table data={data} />
               {data.map(r => <p key={[r.provider,r.prompt,r.version].join("-")} className="text-xs text-ink-soft">
-                {author(r.provider)} v{r.prompt} · {r.waiting} en attente · {r.open} en position · {r.expired} expirées
+                {author(r.provider)} v{r.prompt} · suivi {r.version} · {r.waiting} en attente · {r.open} en position · {r.expired} expirées
                 {" · "}{r.gap} ouvertures au-delà de la cible · {r.missing} historiques incomplets
                 {origin === "LIVE" && <> · {r.optionMissing} options non mesurables</>}
               </p>)}
@@ -84,13 +84,14 @@ export async function IdeaScores() {
       <p className="text-xs text-ink-soft">Intervalles indicatifs à 95 % · ambre sous 30 clôtures. Moyenne nette par clôture et recul maximal des gains cumulés en dollars, pour 1 000 $ par titre ou un contrat par idée.</p>
       <details>
         <summary className="cursor-pointer text-accent">Journal des 60 dernières idées et règles de calcul</summary>
-        <p className="my-2 text-xs text-ink-soft">Suivi v1 sur bougies de 5 min. Stop prioritaire sur une même bougie. Sortie à la clôture de la cinquième séance, entrée comprise. Coût du titre de 0,10 %.
-          Option fictive à la monnaie, échéance à 30 jours minimum. Achat au vendeur, revente à l’acheteur, 1 $ de frais par ordre.
+        <p className="my-2 text-xs text-ink-soft">Suivi sur bougies de 5 min. Stop prioritaire sur une même bougie. Sortie à la clôture de la cinquième séance, entrée comprise. Coût du titre de 0,10 %.
+          Option simulée. Suivi 1 à la monnaie à 30 jours minimum. Suivi 2 sur les trois premières échéances de 30 à 60 jours, delta absolu de 0,45 à 0,75.
+          Le classement compare le gain à la cible à la perte au stop après sept jours (ESTIMÉ, volatilité implicite constante, taux nul, demi-fourchette à la sortie). Achat au vendeur, revente à l’acheteur, 1 $ de frais par ordre.
           Chaîne Yahoo différée, datée par le titre. Cotation recherchée 20 à 45 min après chaque constat. Une sortie trop tardive est reportée à la prochaine ouverture.
           Le recul porte sur les résultats réalisés, hors positions ouvertes.</p>
         <div className="divide-y divide-edge-soft">
           {recent.map(r => <div key={r.ideaId} className="py-2 text-xs">
-            <strong>{r.idea.runDay} · {author(r.idea.provider)} v{r.idea.run.promptVersion} · {r.idea.symbol} {r.idea.direction === "CALL" ? "↑" : "↓"}</strong>
+            <strong>{r.idea.runDay} · {author(r.idea.provider)} v{r.idea.run.promptVersion} · suivi {r.version} · {r.idea.symbol} {r.idea.direction === "CALL" ? "↑" : "↓"}</strong>
             {r.origin === "BACKFILL" && " · Rejoué"}
             <p>Titre · {states[r.state]} {r.entryPrice && formatPrice(Number(r.entryPrice))}
               {r.exitPrice && <> → {formatPrice(Number(r.exitPrice))} · {pct(Number(r.netPct) / 100)}</>}</p>

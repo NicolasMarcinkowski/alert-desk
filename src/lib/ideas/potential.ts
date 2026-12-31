@@ -1,3 +1,4 @@
+import { atr } from "@/lib/indicators";
 import type { Bar } from "@/lib/marketdata/bars";
 import { price } from "@/lib/options/black-scholes";
 import { DEFAULT_COST_BPS } from "@/lib/outcomes/types";
@@ -13,6 +14,18 @@ const boundary = (bars: readonly Bar[], i: number, up: boolean) => {
   return up ? Math.max(...prior.map(b => b.h)) : Math.min(...prior.map(b => b.l));
 };
 
+// Comparaison descriptive seulement. Aucun prix de la séance testée.
+function context(bars: Bar[], i: number, entry: number, target: number, up: boolean) {
+  const prior = bars.slice(i-20,i);
+  const amplitude = atr(prior.map(b=>b.h),prior.map(b=>b.l),prior.map(b=>b.c));
+  const edge = boundary(bars,i,up);
+  return {
+    volatility: (amplitude ?? 0) / prior[19].c,
+    obstacle: up ? entry < edge && edge <= target : target <= edge && edge < entry,
+    edge,
+  };
+}
+
 function* crossings(bars: Bar[], start: number, end: number, horizon: number,
                     up: boolean, breakout: boolean, ratio: number) {
   for (let i = Math.max(start, 20); i + horizon <= end; i++) {
@@ -23,7 +36,7 @@ function* crossings(bars: Bar[], start: number, end: number, horizon: number,
     if (!path.every((x, j) => x.l > 0 && x.l <= Math.min(x.c, x.o) &&
       x.h >= Math.max(x.c, x.o) && x.t - bars[i + j - 1].t <= 5 * 86400000)) continue;
     const best = up ? Math.max(...path.map(x => x.h)) : Math.min(...path.map(x => x.l));
-    yield { entry, path, best, signalDay: day(bars[i - 1]) };
+    yield { i, entry, path, best, signalDay: day(bars[i - 1]) };
     i += horizon - 1;
   }
 }
@@ -42,8 +55,10 @@ function sample(bars: Bar[], start: number, end: number, horizon: number,
                 plan: Plan, breakout: boolean, ratio: number) {
   const up = plan.direction === "CALL";
   const moves: number[] = [];
+  const current = end >= 20 ? context(bars, end, plan.entryLevel, plan.targetSpot, up) : null;
+  let comparable = 0, successes = 0;
   let touched = 0, first = 0, stopped = 0, net = 0;
-  for (const { entry, path, best, signalDay } of crossings(bars, start, end, horizon, up, breakout, ratio)) {
+  for (const { i, entry, path, best, signalDay } of crossings(bars, start, end, horizon, up, breakout, ratio)) {
     const scale = entry / plan.entryLevel;
     const stop = plan.stopSpot * scale;
     const target1 = plan.targetSpot * scale;
@@ -53,6 +68,12 @@ function sample(bars: Bar[], start: number, end: number, horizon: number,
       exitRule: "levels", atrAtSignal: 0, cancelGapAtr: 0,
     }, path);
     if (resolution?.outcomeR == null) continue;
+    const prior = context(bars,i,entry,target1,up);
+    if (current && current.volatility > 0 && prior.obstacle === current.obstacle &&
+        Math.abs(prior.volatility / current.volatility - 1) <= 0.25) {
+      comparable++;
+      if (resolution.state === "TARGET") successes++;
+    }
     moves.push(best / entry);
     if (up ? best >= target1 : best <= target1) touched++;
     if (resolution.state === "TARGET") first++;
@@ -61,7 +82,7 @@ function sample(bars: Bar[], start: number, end: number, horizon: number,
   }
   const n = moves.length;
   const levels = quartiles(moves, up, plan.entryLevel);
-  return { horizon, n, touched, first, stopped, mean: n ? round(net / n) : null, levels };
+  return { horizon, comparable, successes, n, touched, first, stopped, mean: n ? round(net / n) : null, levels };
 }
 
 function history(bars: Bar[], today: string) {
@@ -101,6 +122,7 @@ export function studyPotential(plan: Plan, bars: Bar[], today: string, ivPct: nu
     (up ? plan.targetSpot > main.levels[2] : plan.targetSpot < main.levels[2]);
   return {
     version: 1, from: day(past[0]), to: day(past[past.length - 1]), cutoff, breakout, rows,
+    obstacle: context(past,past.length,plan.entryLevel,plan.targetSpot,up).obstacle ? extreme : null,
     ambitious,
     flag: main.n < 30 ? "Historique insuffisant" : ambitious ? "Objectif ambitieux" :
       main.mean !== null && main.mean <= 0 ? "Moyenne historique non positive" : "À l’essai",

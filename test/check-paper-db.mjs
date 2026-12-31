@@ -27,8 +27,17 @@ const market = { timeMs: 0, spot: {}, quotes: {} }; // quotes["NVDA|C|155"] = [b
 const occ = (sym, exp, right, strike) =>
   `${sym}${new Date(exp * 1000).toISOString().slice(2, 10).replace(/-/g, "")}${right}${String(strike * 1000).padStart(8, "0")}`;
 const chainCalls = [];
+let missingCandle;
+let repairs = 0;
 globalThis.fetch = async (target) => {
   const u = new URL(String(target));
+  if (missingCandle && u.pathname.endsWith("/chart/SPY")) {
+    repairs++;
+    const b = missingCandle;
+    return Response.json({chart:{result:[{timestamp:[b.t/1000],indicators:{quote:[
+      {open:[b.o],high:[b.h],low:[b.l],close:[b.c],volume:[b.v]}
+    ]}}]}});
+  }
   if (u.hostname === "fc.yahoo.com") return new Response("", { headers: { "set-cookie": "A1=essai; Path=/" } });
   if (u.pathname.endsWith("/getcrumb")) return new Response("crumbessai");
   if (u.pathname.startsWith("/v7/finance/options/")) {
@@ -194,11 +203,14 @@ try {
   const { saveIntradayBars } = await import("../src/lib/marketdata/intraday-store.ts");
   const old = await db.idea.findUniqueOrThrow({ where: { id: "old" } });
   await db.idea.create({ data: { ...old, id: "new" } });
-  await db.ideaTracking.create({ data: { ideaId: "new", origin: "LIVE" } });
+  await db.ideaTracking.create({ data: { ideaId: "new", version: 2, origin: "LIVE" } });
   const candles = Array.from({length: 6}, (_, i) => ({
     t: at("09:30") + i * 300000, o: 739, h: i === 5 ? 746 : 741, l: 738, c: 740, v: 300,
   }));
-  await saveIntradayBars("SPY", "5m", candles);
+  await db.idea.create({ data: { ...old, id: "today" } });
+  await db.ideaTracking.create({ data: { ideaId: "today", origin: "LIVE", version: 1 } });
+  missingCandle = candles[1];
+  await saveIntradayBars("SPY", "5m", candles.filter(b=>b!==missingCandle));
   EXPIRATIONS.push(epoch("2027-01-29"));
   market.spot.SPY = 740;
   market.quotes["SPY|C|740"] = [1.95, 2];
@@ -206,8 +218,8 @@ try {
   const read = () => db.ideaTracking.findUniqueOrThrow({ where: { ideaId: "new" } });
   const clock = Date.now;
   try {
-    Date.now = () => at("09:54");
-    await trackIdeas();
+    // Le transport Yahoo partagé conserve son horloge réelle pour la récupération.
+    await trackIdeas(at("09:54"));
     assert.equal((await read()).optionState, "WAITING");
     Date.now = () => at("09:55");
     await Promise.all([trackIdeas(),trackIdeas()]);
@@ -222,7 +234,11 @@ try {
     const closed = await read();
     assert.deepEqual([closed.state,closed.optionState,Number(closed.sellBid),Number(closed.optionNet)],["TARGET","CLOSED",3,98]);
     const scores = await ideaScores();
-    assert.equal(scores.summary.length,2);
+    assert.equal(repairs,1);
+    assert.equal(scores.summary.length,3);
+    const today = await db.ideaTracking.findUniqueOrThrow({where:{ideaId:"today"}});
+    assert.deepEqual([today.version,today.state,today.optionState,Number(today.optionNet)],[1,"TARGET","CLOSED",98]);
+    assert.deepEqual(await db.idea.findUniqueOrThrow({where:{id:"today"}}),{...old,id:"today"});
     assert.equal(scores.summary.find(r=>r.origin==="LIVE").options.mean,98);
     assert.equal(scores.summary.find(r=>r.origin==="BACKFILL").options,null);
   } finally { Date.now = clock; }

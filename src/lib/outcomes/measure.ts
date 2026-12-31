@@ -385,6 +385,7 @@ export function sessionOpen(day: string) {
 
 export type PlanState = "WAITING" | "OPEN" | "TARGET" | "STOPPED" | "TIME_STOP" | "EXPIRED" | "MISSING" | "GAP";
 export interface PlanMeasure {
+  gapAt?: number;
   state: PlanState;
   entryAt?: number;
   entryPrice?: number;
@@ -408,6 +409,7 @@ export function measureIdeaPlan(
   let day = nyDay(plan.detectedAt);
   let holding = 0;
   let entered: { entryAt: number; entryPrice: number } | undefined;
+  let gapAt: number | undefined;
   let missing = false;
   let finished = false;
   // Seul le préfixe continu est recevable. Une sortie déjà constatée
@@ -420,6 +422,7 @@ export function measureIdeaPlan(
         if (t + STEP_MS > now) break outer;
         const b = byTime.get(t);
         if (!b) {
+          gapAt = t;
           missing = now >= t + STEP_MS + PENDING_GRACE_MS;
           break outer;
         }
@@ -438,7 +441,7 @@ export function measureIdeaPlan(
     }
     day = utcDay(Date.parse(day) + DAY_MS);
   }
-  if (!entered) return { state: missing ? "MISSING" : day > plan.validUntil ? "EXPIRED" : "WAITING" };
+  if (!entered) return { gapAt, state: missing ? "MISSING" : day > plan.validUntil ? "EXPIRED" : "WAITING" };
   const entry = entered.entryPrice;
   const { resolution } = replaySetup({
     direction: plan.direction, entry, stop: plan.stop, target1: plan.target,
@@ -447,7 +450,7 @@ export function measureIdeaPlan(
     exitRule: "levels", atrAtSignal: 0, signalDay: utcDay(path[0].t - DAY_MS),
   }, path);
   if (!resolution || resolution.outcomeR == null || resolution.state === "CANCELLED") {
-    return { ...entered, state: missing ? "MISSING" : "OPEN" };
+    return { ...entered, gapAt, state: missing ? "MISSING" : "OPEN" };
   }
   const gain = resolution.outcomeR * Math.abs(entry - plan.stop);
   return {

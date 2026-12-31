@@ -43,3 +43,16 @@ assert.equal(scoreIdeas([base,{...base,origin:"BACKFILL"},{...base,prompt:3},{..
 assert.equal(scoreIdeas([base,{...base,symbol:"AMD"}],"symbol").length,2);
 assert.equal(scoreIdeas([base,{...base,regime:"BULL_LOW_VOL"}],"regime").length,2);
 console.log("Suivi des idées OK");
+
+const {rankContracts, expiries} = await import("../../src/lib/ideas/contract.ts");
+const leg = {bid:2.4,ask:2.45,strike:100,contract:"ATM"};
+const wide = {...leg,bid:1};
+const ranked = rankContracts([wide,leg,{...leg,strike:140}],100,30,true,105,98);
+assert.equal(ranked.length,1);
+assert.ok(ranked[0].score > 0 && ranked[0].iv > 0);
+assert.equal(rankContracts([leg],100,30,false,95,102).length,1);
+assert.equal(rankContracts([leg],100,30,true,100.01,98).length,0);
+assert.deepEqual(expiries([61,30,31,32,33,30,25].map(d=>d*86400),"1970-01-01"),[30,31,32].map(d=>d*86400));
+const end = bar(start+2*STEP_MS,100,104);
+assert.equal(measureIdeaPlan(plan,[bar(start),end],later).gapAt,start+STEP_MS);
+assert.equal(measureIdeaPlan(plan,[bar(start),bar(start+STEP_MS,100,101,97),end],later).state,"STOPPED");
