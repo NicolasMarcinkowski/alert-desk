@@ -8,7 +8,7 @@
 import { prisma } from "@/lib/db/client";
 import { open } from "@/lib/crypto";
 import { sendTelegram } from "./telegram";
-import { sendDiscord } from "./discord";
+import { sendDiscord, type DiscordCard } from "./discord";
 import { discordTarget, type Category, type ChannelTarget, type RouteMode } from "./routing";
 
 export interface DeliveryResult {
@@ -97,7 +97,8 @@ export async function dispatchToUser(
   userId: string,
   flags: { telegram: boolean; discord: boolean },
   text: string,
-  category: Category
+  category: Category,
+  card?: DiscordCard
 ): Promise<Deliveries> {
   const channels = await userChannels(userId, category);
   const deliveries: Deliveries = {};
@@ -110,7 +111,7 @@ export async function dispatchToUser(
         return;
       }
       deliveries[key] = await withRetries(() =>
-        key === "telegram" ? sendTelegram(channel.target, text) : sendDiscord(channel.target, text)
+        key === "telegram" ? sendTelegram(channel.target, text) : sendDiscord(channel.target, text, card)
       );
     })
   );

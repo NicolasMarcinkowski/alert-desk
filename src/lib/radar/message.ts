@@ -59,3 +59,25 @@ export function radarMessage(input: {
     contract ? movesLabel(input.symbol, contract.moves) : "",
   ].filter(Boolean).join("\n");
 }
+
+/** Un signal par carte Discord. La prime est indicative, aucun ordre exécuté. */
+export function radarCard(input: Parameters<typeof radarMessage>[0], detected: Date) {
+  const { symbol, contract, price, invalid, minutes, patterns, volume } = input;
+  const up = input.direction > 0;
+  const side = up ? "Hausse" : "Baisse";
+  const title = contract
+    ? `${symbol} · ${contract.right} ${fr(contract.strike, 2)} $ · ${contract.expiry.split("-").reverse().join("/")} @ ${fr(contract.ask, 2)} $`
+    : `${symbol} · ${side} du titre`;
+  const premium = contract
+    ? `Vendeur ~15 min · ${fr(contract.ask * 100, 0)} $ par contrat hors frais`
+    : "Aucun contrat coté";
+  const stop = invalid === null ? "" : ` · Invalide ${up ? "sous" : "au-dessus de"} **${fr(invalid, 2)} $**`;
+  const why = [...patterns, volume > 0 ? `Volume ×${fr(volume, 1)}` : ""].filter(Boolean).join(" · ");
+  return {
+    title,
+    description: [premium, `${symbol} ${fr(price, 2)} $ (FIGÉ)${stop}`, why].filter(Boolean).join("\n"),
+    color: up ? 0x4299ed : 0xe9a33b,
+    footer: { text: `Signal Radar · ${side} · ${minutes} min · À l’essai` },
+    timestamp: detected.toISOString(),
+  };
+}

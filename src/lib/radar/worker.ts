@@ -23,7 +23,7 @@ import {
 import { explain } from "./analysis";
 import { headlines, prices } from "./sources";
 import { rememberHeadlines } from "./news-cache";
-import { radarMessage } from "./message";
+import { radarMessage, radarCard } from "./message";
 import { quoteIdea } from "@/lib/options/contract-quote";
 import { stairAudience } from "@/lib/stairs/worker";
 
@@ -88,7 +88,7 @@ async function record(
     .filter((sub) => sub.telegram || sub.discord);
   // Message court, au format d'un appel d'option. Tout le texte vient de
   // l'app (ni titre de presse ni réponse de modèle) : rien à neutraliser.
-  const text = radarMessage({
+  const input = {
     symbol,
     direction: event.direction,
     patterns: event.patterns,
@@ -97,10 +97,12 @@ async function record(
     volume: event.volume,
     invalid,
     contract: subscribers.length > 0 ? await quoteIdea(symbol, event.direction, Date.now()) : null,
-  });
+  };
+  const text = radarMessage(input);
+  const card = radarCard(input, detected);
   await Promise.all(
     subscribers.map(async (sub) => {
-      const result = await dispatchToUser(sub.userId, sub, text, "radar");
+      const result = await dispatchToUser(sub.userId, sub, text, "radar", card);
       if (Object.values(result).some((r) => !r.ok))
         console.warn("[radar] notification non livrée");
     }),

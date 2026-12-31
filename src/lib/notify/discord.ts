@@ -2,13 +2,25 @@
 
 import { fromError, fromResponse, type SendResult } from "./outcome";
 
-export async function sendDiscord(webhookUrl: string, text: string): Promise<SendResult> {
+export interface DiscordCard {
+  title: string;
+  description: string;
+  color: number;
+  footer: { text: string };
+  timestamp: string;
+}
+
+export function discordPayload(text: string, card?: DiscordCard) {
+  return { ...(card ? { embeds: [card] } : { content: text }), allowed_mentions: { parse: [] } };
+}
+
+export async function sendDiscord(webhookUrl: string, text: string, card?: DiscordCard): Promise<SendResult> {
   try {
     const res = await fetch(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // allowed_mentions vide : aucun @everyone, @here, rôle ou membre n'est notifié par un texte
-      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify(discordPayload(text, card)),
       // Sans timeout, un endpoint muet suspend tout le dispatch d'alertes.
       signal: AbortSignal.timeout(10_000),
     });
