@@ -144,6 +144,7 @@ try {
   assert.match((await db.alertRule.findFirst()).params.note, /Aucun contrat/);
   const { getIdeas } = await import("../src/lib/ideas/queries.ts");
   assert.equal((await getIdeas("owner")).ideas[0].potential.version, 1);
+  assert.equal(await db.ideaTracking.count({ where: { origin: "LIVE" } }), 1);
   const claudeRun = await row("claude");
   assert.deepEqual([claudeRun.status, claudeRun.attempts, claudeRun.proposed, claudeRun.model], ["DONE", 1, 1, "grand-modele (Claude Code)"]);
   r = await runner({ claim: true, provider: "claude" });

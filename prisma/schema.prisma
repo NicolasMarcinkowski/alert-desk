@@ -377,6 +377,7 @@ model Idea {
   spotAtCreation Decimal        @map("spot_at_creation") @db.Decimal(18, 6)
   createdAt      DateTime       @default(now()) @map("created_at")
 
+  tracking IdeaTracking?
   run IdeaRun @relation(fields: [runDay, provider], references: [day, provider], onDelete: Cascade)
 
   @@index([symbol, validUntil])
@@ -1451,5 +1452,31 @@ model StairEvent {
 
   @@index([day])
   @@map("stair_events")
+  @@schema("app")
+}
+
+/// Suivi exhaustif des idées, indépendant des décisions du portefeuille.
+model IdeaTracking {
+  ideaId String @id @map("idea_id")
+  idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  version Int @default(1)
+  origin OutcomeOrigin
+  state String @default("WAITING")
+  entryAt DateTime? @map("entry_at")
+  entryPrice Decimal? @map("entry_price") @db.Decimal(18,6)
+  exitAt DateTime? @map("exit_at")
+  exitPrice Decimal? @map("exit_price") @db.Decimal(18,6)
+  netPct Decimal? @map("net_pct") @db.Decimal(18,6)
+  optionState String @default("WAITING") @map("option_state")
+  contract String?
+  expiry String?
+  buyAt DateTime? @map("buy_at")
+  buyAsk Decimal? @map("buy_ask") @db.Decimal(18,6)
+  buyBid Decimal? @map("buy_bid") @db.Decimal(18,6)
+  sellAt DateTime? @map("sell_at")
+  sellBid Decimal? @map("sell_bid") @db.Decimal(18,6)
+  sellAsk Decimal? @map("sell_ask") @db.Decimal(18,6)
+  optionNet Decimal? @map("option_net") @db.Decimal(18,4)
+  @@map("idea_tracking")
   @@schema("app")
 }

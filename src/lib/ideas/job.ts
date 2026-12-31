@@ -452,6 +452,7 @@ export async function runIdeas(
     for (const idea of kept) {
       const row = await tx.idea.create({
         data: {
+          tracking: { create: { origin: "LIVE" } },
           runDay: today,
           provider,
           symbol: idea.symbol,

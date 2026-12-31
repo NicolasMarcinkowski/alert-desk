@@ -19,6 +19,7 @@ import { TAPE_SYMBOLS } from "@/lib/marketdata/tape";
 import { runPlanUpkeep } from "@/lib/plans/upkeep";
 import { maybeRecalibratePlans } from "@/lib/plans/recalibrate";
 import { pollRealQuotes, syncWantedOptions } from "@/lib/plans/real-quotes-job";
+import { trackIdeas } from "@/lib/ideas/tracking";
 import { maybeRunIdeas } from "@/lib/ideas/job";
 import { runPaperTick } from "@/lib/paper/job";
 import { paperSymbols } from "@/lib/paper/store";
@@ -273,6 +274,7 @@ async function refreshSubscriptions(): Promise<void> {
     maybeRecalibratePlans();
     // Portefeuille simulé : en tâche de fond (il lit des chaînes d'options)
     void runPaperTick();
+    void trackIdeas().catch(e => console.error("[ideas] suivi", e));
     const { refs: subs, evaluatorPositions } = await collectSubscriptions();
     s.subscriptions = subs;
     await loadAlertRules(evaluatorPositions);

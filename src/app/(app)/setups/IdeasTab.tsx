@@ -1,3 +1,4 @@
+import { IdeaScores } from "./IdeaScores";
 import { IdeaPotential } from "./IdeaPotential";
 import { followedResults } from "@/lib/ideas/results";
 import Link from "next/link";
@@ -154,6 +155,8 @@ export async function IdeasTab() {
         </p>
       </section>
 
+      <IdeaScores />
+
       <PaperPortfolios />
 
       <section>
@@ -184,7 +187,7 @@ export async function IdeasTab() {
                   <th className="px-3 py-2 font-medium">Titre</th>
                   <th className="px-3 py-2 font-medium">Sens</th>
                   <th className="px-3 py-2 font-medium">Entrée</th>
-                  <th className="px-3 py-2 font-medium">Issue</th>
+                  <th className="px-3 py-2 font-medium">Mon alerte</th>
                 </tr>
               </thead>
               <tbody>
@@ -200,8 +203,8 @@ export async function IdeasTab() {
                       {idea.triggered === null
                         ? "non suivie"
                         : idea.triggered
-                          ? "entrée franchie"
-                          : "entrée jamais franchie"}
+                          ? "déclenchée"
+                          : "non déclenchée"}
                     </td>
                   </tr>
                 ))}

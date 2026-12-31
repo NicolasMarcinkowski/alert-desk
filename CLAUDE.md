@@ -42,6 +42,10 @@ yarn prisma:generate        # régénère le client + index.ts re-export
 - `app/api/` — REST ; session scopée par `session.user.id`, cron via `CRON_SECRET`, admin via `ADMIN_TOKEN` (Bearer, fail-closed, timing-safe). `api/export/{round-trips,executions}` = CSV (BOM UTF-8, filtre `?from&to`, P&L net base) via `lib/export/csv.ts` (pur).
 - `src/proxy.ts` — filet « tout privé par défaut » (cookie de session requis hors /login, /api/auth, /api/cron, /api/admin) ; la vraie vérif reste layout `(app)` + `requireSession` (PrismaAdapter ⇒ pas d'`auth()` en edge).
 
+## Suivi des idées IA à l’essai
+
+Le moteur lance `lib/ideas/tracking.ts` chaque minute. `measureIdeaPlan` dans `lib/outcomes/measure.ts` utilise les bougies de 5 min du radar, avec priorité au stop et sortie au plus tard à la clôture de la cinquième séance. La migration marque les anciennes idées BACKFILL (titre seul). Les nouvelles idées LIVE suivent aussi un contrat à la monnaie à 30 jours minimum si les cotations sont disponibles. Versionner tout changement du protocole. Le taux de réussite rapporte les gains nets aux clôtures mesurables. La gestion libre des portefeuilles est évaluée séparément, faillites incluses. Contrôler `ideaTracking` dans la santé admin et les tests `check-idea-tracking.ts` et `check-paper-db.mjs`.
+
 ## Invariants — à ne jamais casser
 
 1. Montants/prix/quantités : `Decimal` en DB (strings vers Prisma), jamais Float.

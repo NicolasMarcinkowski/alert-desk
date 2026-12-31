@@ -112,6 +112,15 @@ function PortfolioCard({ view }: { view: PaperView }) {
         )}
       </div>
 
+      {view.management.map(({ version, lives, stats }) => (
+        <div key={version} className="mt-3 rounded-lg bg-accent/5 p-3">
+          <div className="text-xs text-ink-soft">Gestion libre v{version} · {lives} portefeuille(s), faillites incluses</div>
+          Taux de réussite <strong>{stats.closed ? formatSignedPct(100 * stats.wins / stats.closed).replace("+", "") : "—"}</strong>
+          {" · "}{stats.wins} gains sur {stats.closed} clôtures
+          {stats.closed > 0 && <p>Net {usd(stats.netCents / 100)} · Moyenne {usd(stats.netCents / 100 / stats.closed)}</p>}
+          {stats.closed < 30 && <p className="text-xs text-warn">Moins de 30 clôtures</p>}
+        </div>
+      ))}
       {view.life === null ? (
         <p className="mt-3 text-ink-soft">
           {`Pas encore ouvert : il partira de ${START} convertis en dollars au premier ordre de ${view.label}.`}
@@ -232,7 +241,7 @@ export async function PaperPortfolios() {
   return (
     <section>
       <h2 className="mb-1 flex flex-wrap items-center gap-2 text-sm font-semibold">
-        Portefeuilles simulés <FreshnessBadge kind="delayed" />
+        Gestion libre des portefeuilles simulés <FreshnessBadge kind="delayed" />
       </h2>
       <p className="mb-3 text-sm text-ink-soft">
         {`Chaque IA gère ${START} fictifs en options. Ses ordres sont distincts des idées conditionnelles. La simulation utilise une chaîne Yahoo différée datée par le sous-jacent, sans horodatage individuel des fourchettes : achat au prix vendeur, revente au prix acheteur, frais déduits. Rien ne peut être modifié après coup, et une faillite reste comptée. Ce n'est pas une recommandation.`}

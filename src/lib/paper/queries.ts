@@ -38,6 +38,7 @@ export interface PaperView {
   startCash: number;
   drawdown: number | null;
   realized: ReturnType<typeof realized>;
+  management: { version: number; lives: number; stats: ReturnType<typeof realized> }[];
   cash: number;
   /** Dernier relevé du soir */
   mark: { day: string; equity: number; spyEquity: number | null } | null;
@@ -72,6 +73,7 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     startCash: 0,
     drawdown: null,
     realized: realized([]),
+    management: [],
     cash: 0,
     mark: null,
     marks: [],
@@ -81,6 +83,18 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     positions: [],
     journal: [],
   };
+  const lives = await prisma.paperPortfolio.findMany({
+    where: { provider },
+    select: { version: true, fills: { select: { id: true, outcome: true, cashDelta: true, closesFillId: true } } },
+  });
+  const versions = new Set(lives.map(l => l.version));
+  base.management = [...versions].sort((a,b) => b-a).map(version => {
+    const group = lives.filter(l => l.version === version);
+    const stats = realized(group.flatMap(l => l.fills.map(f => ({
+      ...f, deltaCents: Math.round(Number(f.cashDelta) * 100),
+    }))));
+    return { version, lives: group.length, stats };
+  });
   const ended = await prisma.paperPortfolio.findMany({
     where: { provider, endedAt: { not: null } },
     orderBy: { life: "asc" },

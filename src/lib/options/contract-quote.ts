@@ -29,7 +29,7 @@ const globalRef = globalThis as unknown as { __alertDeskRuleChains?: Memory };
 const memory = (): Memory =>
   (globalRef.__alertDeskRuleChains ??= { cache: new Map(), tail: Promise.resolve() });
 
-function chainOnce(symbol: string, epoch?: number): Promise<Chain> {
+export function chainOnce(symbol: string, epoch?: number): Promise<Chain> {
   const m = memory();
   const key = `${symbol}:${epoch ?? "proche"}`;
   const now = Date.now();

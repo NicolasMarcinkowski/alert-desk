@@ -29,6 +29,9 @@ export async function GET(request: Request) {
       engine: engineStatus(),
       // Crons NAS, Yahoo, chaîne d'options, bougies 5 min, issues de signaux
       ops: await getHealthSnapshot(),
+      ideaTracking: await prisma.ideaTracking.groupBy({
+        by: ["version", "origin", "state", "optionState"], _count: true,
+      }).catch(() => null),
       paper: await paperHealth().catch(() => null),
       gateway: await gatewayHealth().catch(() => null),
     });

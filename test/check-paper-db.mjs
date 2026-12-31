@@ -53,6 +53,12 @@ globalThis.fetch = async (target) => {
 try {
   await test.connect();
   for (const dir of readdirSync("prisma/migrations").filter((d) => /^\d/.test(d)).sort()) {
+    if (dir === "20261230150000_idea_tracking") {
+      await test.query(`INSERT INTO app.idea_runs(day,provider,model,prompt_version,status)
+        VALUES ('2026-12-29','claude','test',4,'DONE');
+        INSERT INTO app.ideas(id,provider,run_day,symbol,direction,entry_level,target_spot,stop_spot,valid_until,thesis,spot_at_creation,created_at)
+        VALUES ('old','claude','2026-12-29','SPY','CALL',740,745,735,'2026-12-29','test',739,'2026-12-29 12:30:00')`);
+    }
     await test.query(readFileSync(`prisma/migrations/${dir}/migration.sql`, "utf8"));
   }
   Object.assign(process.env, { DATABASE_URL: url.toString(), APP_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
@@ -178,7 +184,48 @@ try {
   assert.deepEqual(claudeView.realized, { closed: 1, wins: 1, losses: 0, netCents: 57740 });
   assert.equal(claudeView.drawdown, 0);
   assert.equal(codex.realized.closed, 0);
+  assert.deepEqual(codex.management[0].stats, { closed: 1, wins: 0, losses: 1, netCents: -98790 });
+  assert.equal(codex.management[0].lives, 2);
   assert.equal(codex.pastLives[0].lastEquity, 12.1);
+
+  // Idée précédente rejouée et nouvelle idée suivie, sans ordre libre associé.
+  const { trackIdeas } = await import("../src/lib/ideas/tracking.ts");
+  const { ideaScores } = await import("../src/lib/ideas/score-query.ts");
+  const { saveIntradayBars } = await import("../src/lib/marketdata/intraday-store.ts");
+  const old = await db.idea.findUniqueOrThrow({ where: { id: "old" } });
+  await db.idea.create({ data: { ...old, id: "new" } });
+  await db.ideaTracking.create({ data: { ideaId: "new", origin: "LIVE" } });
+  const candles = Array.from({length: 6}, (_, i) => ({
+    t: at("09:30") + i * 300000, o: 739, h: i === 5 ? 746 : 741, l: 738, c: 740, v: 300,
+  }));
+  await saveIntradayBars("SPY", "5m", candles);
+  EXPIRATIONS.push(epoch("2027-01-29"));
+  market.spot.SPY = 740;
+  market.quotes["SPY|C|740"] = [1.95, 2];
+  market.timeMs = at("09:40");
+  const read = () => db.ideaTracking.findUniqueOrThrow({ where: { ideaId: "new" } });
+  const clock = Date.now;
+  try {
+    Date.now = () => at("09:54");
+    await trackIdeas();
+    assert.equal((await read()).optionState, "WAITING");
+    Date.now = () => at("09:55");
+    await Promise.all([trackIdeas(),trackIdeas()]);
+    const opened = await read();
+    assert.deepEqual([opened.state, opened.optionState, Number(opened.buyAsk), opened.expiry], ["OPEN","OPEN",2,"2027-01-29"]);
+    Date.now = () => at("10:20");
+    market.timeMs = at("10:05");
+    market.spot.SPY = 746;
+    market.quotes["SPY|C|740"] = [3,3.05];
+    await trackIdeas();
+    await trackIdeas();
+    const closed = await read();
+    assert.deepEqual([closed.state,closed.optionState,Number(closed.sellBid),Number(closed.optionNet)],["TARGET","CLOSED",3,98]);
+    const scores = await ideaScores();
+    assert.equal(scores.summary.length,2);
+    assert.equal(scores.summary.find(r=>r.origin==="LIVE").options.mean,98);
+    assert.equal(scores.summary.find(r=>r.origin==="BACKFILL").options,null);
+  } finally { Date.now = clock; }
 
   // ── Le journal ne se réécrit pas ──
   await assert.rejects(db.paperFill.update({ where: { id: c[0].id }, data: { price: "0.01" } }), /ajout seul/);

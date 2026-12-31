@@ -25,10 +25,14 @@
  *    d'entrée et de sortie, null si une bougie de référence manque.
  */
 
+import { isTradingDay, sessionClose } from "@/lib/ideas/calendar";
+import { replaySetup } from "@/lib/setups/replay";
+import { DEFAULT_COST_BPS } from "./types";
 import type { Bar } from "@/lib/marketdata/bars";
 import {
   nyDay,
   nyMinute,
+  sessionCloseMinute,
   SESSION_END_MINUTES,
   SESSION_OPEN_MINUTE,
 } from "@/lib/marketdata/ny-time";
@@ -117,7 +121,7 @@ function empty(
 
 /** Entrée commune à tous les horizons — ou le statut qui empêche d'entrer. */
 export function resolveEntry(
-  signal: SignalInput,
+  signal: Pick<SignalInput, "detectedAt" | "direction" | "entry">,
   intraday: Bar[],
   now: number
 ): { entry: Entry } | { status: OutcomeStatusKey; detail: string } {
@@ -373,4 +377,82 @@ export function measureOutcome(input: MeasureInput): OutcomeMeasure {
     horizon, signal, entry, exitBar.t, exitBar.c, path,
     benchmarkReturn(benchmark, entry, { day: utcDay(exitBar.t) })
   );
+}
+
+export function sessionOpen(day: string) {
+  return sessionClose(day) - (sessionCloseMinute(day) - SESSION_OPEN_MINUTE) * 60_000;
+}
+
+export type PlanState = "WAITING" | "OPEN" | "TARGET" | "STOPPED" | "TIME_STOP" | "EXPIRED" | "MISSING" | "GAP";
+export interface PlanMeasure {
+  state: PlanState;
+  entryAt?: number;
+  entryPrice?: number;
+  exitAt?: number;
+  exitPrice?: number;
+  netPct?: number;
+}
+
+/** Idées v1. Les franchissements emploient l'entrée commune, les sorties le
+ * rejeu des niveaux. Aucun changement de la mesure à horizon fixe du labo.
+ * Les instants désignent la fin de la bougie qui établit le constat. */
+export function measureIdeaPlan(
+  plan: { detectedAt: number; validUntil: string; direction: "CALL" | "PUT";
+    level: number; stop: number; target: number },
+  bars: Bar[], now: number
+): PlanMeasure {
+  const up = plan.direction === "CALL";
+  const direction = up ? 1 : -1;
+  const byTime = indexByT(bars);
+  const path: Bar[] = [];
+  let day = nyDay(plan.detectedAt);
+  let holding = 0;
+  let entered: { entryAt: number; entryPrice: number } | undefined;
+  let missing = false;
+  let finished = false;
+  // Seul le préfixe continu est recevable. Une sortie déjà constatée
+  // reste valable même si des données manquent après cette sortie.
+  outer: while (!entered ? day <= plan.validUntil : holding < 5) {
+    if (isTradingDay(day)) {
+      const close = sessionClose(day);
+      const start = Math.max(sessionOpen(day), Math.ceil(plan.detectedAt / STEP_MS) * STEP_MS);
+      for (let t = start; t < close; t += STEP_MS) {
+        if (t + STEP_MS > now) break outer;
+        const b = byTime.get(t);
+        if (!b) {
+          missing = now >= t + STEP_MS + PENDING_GRACE_MS;
+          break outer;
+        }
+        if (!entered) {
+          const result = resolveEntry({
+            detectedAt: plan.detectedAt, direction,
+            entry: { kind: "level_cross", level: plan.level, windowDays: 1, validUntil: plan.validUntil },
+          }, [b], now);
+          if (!("entry" in result)) continue;
+          if (direction * (result.entry.price - plan.target) >= 0) return { state: "GAP" };
+          entered = { entryAt: t + STEP_MS, entryPrice: result.entry.price };
+        }
+        path.push(b);
+      }
+      if (entered && ++holding === 5) finished = true;
+    }
+    day = utcDay(Date.parse(day) + DAY_MS);
+  }
+  if (!entered) return { state: missing ? "MISSING" : day > plan.validUntil ? "EXPIRED" : "WAITING" };
+  const entry = entered.entryPrice;
+  const { resolution } = replaySetup({
+    direction: plan.direction, entry, stop: plan.stop, target1: plan.target,
+    timeStopDays: finished ? path.length : path.length + 1,
+    entryMode: "level_cross", entryWindowDays: 1, cancelGapAtr: 0,
+    exitRule: "levels", atrAtSignal: 0, signalDay: utcDay(path[0].t - DAY_MS),
+  }, path);
+  if (!resolution || resolution.outcomeR == null || resolution.state === "CANCELLED") {
+    return { ...entered, state: missing ? "MISSING" : "OPEN" };
+  }
+  const gain = resolution.outcomeR * Math.abs(entry - plan.stop);
+  return {
+    ...entered, state: resolution.state, exitAt: resolution.resolvedAtMs + STEP_MS,
+    exitPrice: entry + direction * gain,
+    netPct: gain / entry * 100 - DEFAULT_COST_BPS / 100,
+  };
 }
