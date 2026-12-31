@@ -29,6 +29,7 @@ export async function PATCH(request: Request) {
     riskPerTradePct?: string;
     maxOpenPlans?: number;
     morningBrief?: boolean;
+    ideaDigest?: boolean;
     aiIdeas?: boolean;
   } = {};
 
@@ -71,6 +72,10 @@ export async function PATCH(request: Request) {
     }
     data.morningBrief = body.morningBrief;
   }
+  if ("ideaDigest" in body) {
+    if (typeof body.ideaDigest !== "boolean") return badRequest("Bilan IA invalide");
+    data.ideaDigest = body.ideaDigest;
+  }
   if ("aiIdeas" in body) {
     if (typeof body.aiIdeas !== "boolean") {
       return badRequest("idées IA : vrai ou faux attendu");
@@ -87,6 +92,7 @@ export async function PATCH(request: Request) {
       riskPerTradePct: true,
       maxOpenPlans: true,
       morningBrief: true,
+      ideaDigest: true,
       aiIdeas: true,
     },
   });
@@ -95,6 +101,7 @@ export async function PATCH(request: Request) {
     riskPerTradePct: user.riskPerTradePct.toString(),
     maxOpenPlans: user.maxOpenPlans,
     morningBrief: user.morningBrief,
+    ideaDigest: user.ideaDigest,
     aiIdeas: user.aiIdeas,
   });
 }

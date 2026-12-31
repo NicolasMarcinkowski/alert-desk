@@ -48,6 +48,8 @@ model User {
   /// Jour de bourse NY du dernier brief envoyé (yyyy-mm-dd) : un seul envoi par jour
   briefSentDay    String? @map("brief_sent_day")
   /// Reçoit les alertes d'entrée des idées IA à l'essai (désactivé par défaut)
+  ideaDigest      Boolean @default(false) @map("idea_digest")
+  ideaDigestDay   String? @map("idea_digest_day")
   aiIdeas         Boolean @default(false) @map("ai_ideas")
 
   accounts             Account[]
@@ -1457,6 +1459,7 @@ model StairEvent {
 
 /// Suivi exhaustif des idées, indépendant des décisions du portefeuille.
 model IdeaTracking {
+  targetProgress Decimal? @map("target_progress") @db.Decimal(12,6)
   ideaId String @id @map("idea_id")
   idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
   version Int @default(1)

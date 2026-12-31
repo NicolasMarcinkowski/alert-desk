@@ -385,6 +385,7 @@ export function sessionOpen(day: string) {
 
 export type PlanState = "WAITING" | "OPEN" | "TARGET" | "STOPPED" | "TIME_STOP" | "EXPIRED" | "MISSING" | "GAP";
 export interface PlanMeasure {
+  targetProgress?: number;
   gapAt?: number;
   state: PlanState;
   entryAt?: number;
@@ -452,9 +453,16 @@ export function measureIdeaPlan(
   if (!resolution || resolution.outcomeR == null || resolution.state === "CANCELLED") {
     return { ...entered, gapAt, state: missing ? "MISSING" : "OPEN" };
   }
+  // Exclure la bougie du stop, dont le meilleur prix peut être postérieur à la sortie.
+  const pathBeforeExit = path.filter(b => b.t < resolution.resolvedAtMs ||
+    (b.t === resolution.resolvedAtMs && resolution.state !== "STOPPED"));
+  const distance = Math.abs(plan.target - entry);
+  const targetProgress = distance && pathBeforeExit.length
+    ? Math.min(1, Math.max(0, ...pathBeforeExit.map(b => direction * ((up ? b.h : b.l) - entry))) / distance)
+    : undefined;
   const gain = resolution.outcomeR * Math.abs(entry - plan.stop);
   return {
-    ...entered, state: resolution.state, exitAt: resolution.resolvedAtMs + STEP_MS,
+    ...entered, targetProgress, state: resolution.state, exitAt: resolution.resolvedAtMs + STEP_MS,
     exitPrice: entry + direction * gain,
     netPct: gain / entry * 100 - DEFAULT_COST_BPS / 100,
   };

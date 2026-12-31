@@ -11,6 +11,8 @@ export interface Observation {
   entered: boolean;
   exitAt: number | null;
   netPct: number | null;
+  excessHour?: number | null;
+  targetProgress?: number | null;
   optionState: string;
   sellAt: number | null;
   optionNet: number | null;
@@ -30,7 +32,12 @@ function stats(trades: { at: number; pnl: number }[]) {
     peak = Math.max(peak, balance);
     drawdown = Math.max(drawdown, peak - balance);
   }
-  return { ...summary, wins: values.filter(v => v > 0).length, balance, drawdown };
+  const gains = values.filter(v => v > 0), losses = values.filter(v => v < 0);
+  const plus = gains.reduce((a,b) => a+b,0), minus = -losses.reduce((a,b) => a+b,0);
+  return { ...summary, wins: gains.length, balance, drawdown,
+    factor: minus ? plus / minus : null,
+    payoff: minus && gains.length ? (plus / gains.length) / (minus / losses.length) : null,
+  };
 }
 
 export function scoreIdeas(rows: Observation[], split: "provider" | "symbol" | "regime" = "provider") {
@@ -55,6 +62,13 @@ export function scoreIdeas(rows: Observation[], split: "provider" | "symbol" | "
       expired: count("EXPIRED"), gap: count("GAP"), missing: count("MISSING"),
       targets: count("TARGET"), stops: count("STOPPED"), timed: count("TIME_STOP"),
       optionMissing: group.filter(r => r.entered && ["NO_ASK", "NO_BID", "MISSED", "MISSING"].includes(r.optionState)).length,
+      lossesAtStop: group.filter(r => r.state === "STOPPED" && (r.netPct ?? 0)<0).length,
+      lossesAtTime: group.filter(r => r.state === "TIME_STOP" && (r.netPct ?? 0)<0).length,
+      misses: group.filter(r => r.state !== "TARGET" && r.targetProgress != null).length,
+      near: group.filter(r => r.state !== "TARGET" && (r.targetProgress ?? 0) >= 0.9).length,
+      paired: group.filter(r => (r.netPct ?? 0)>0 && r.optionState === "CLOSED" && r.optionNet !== null).length,
+      divergence: group.filter(r => (r.netPct ?? 0)>0 && r.optionState === "CLOSED" && (r.optionNet ?? 0)<0).length,
+      excess: summarize(group.flatMap(r => r.excessHour == null ? [] : [r.excessHour])),
       title, options,
     };
   }).sort((a,b) => b.prompt - a.prompt || a.provider.localeCompare(b.provider));

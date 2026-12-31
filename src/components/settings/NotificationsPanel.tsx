@@ -21,13 +21,14 @@ export interface IdeasProviderNotice {
 }
 
 type Channel = keyof ChannelsState;
-type Setting = "morningBrief" | "aiIdeas";
+type Setting = "morningBrief" | "aiIdeas" | "ideaDigest";
 type Action = Channel | Setting | "test";
 
 const labels = {
   telegram: "Telegram",
   discord: "Discord",
   morningBrief: "Brief du matin",
+  ideaDigest: "Bilan IA sur Telegram",
   aiIdeas: "Idées IA à l’essai",
 };
 
@@ -81,6 +82,7 @@ export function NotificationsPanel({
   children,
   channels,
   morningBrief,
+  ideaDigest,
   aiIdeas,
   ideasProviders,
 }: {
@@ -88,12 +90,13 @@ export function NotificationsPanel({
   children?: ReactNode;
   channels: ChannelsState;
   morningBrief: boolean;
+  ideaDigest: boolean;
   aiIdeas: boolean;
   ideasProviders: IdeasProviderNotice[];
 }) {
   const router = useRouter();
   const [result, setResult] = useState<(Feedback & { action: Action }) | null>(null);
-  const [settings, setSettings] = useState({ morningBrief, aiIdeas });
+  const [settings, setSettings] = useState({ morningBrief, aiIdeas, ideaDigest });
   const busy = result?.kind === "pending";
   const feedback = (action: Action) => result?.action === action ? result : null;
 
@@ -192,7 +195,7 @@ export function NotificationsPanel({
 
       {children}
 
-      {(["morningBrief", "aiIdeas"] as const).map((setting) => {
+      {(["morningBrief", "aiIdeas", "ideaDigest"] as const).map((setting) => {
         const pending = feedback(setting)?.kind === "pending";
         return (
           <div key={setting} className="rounded-xl border border-edge bg-surface p-4">
@@ -208,7 +211,9 @@ export function NotificationsPanel({
               <span>
                 <span className="text-sm font-semibold">{labels[setting]}</span>
                 <span className="mt-0.5 block text-xs text-ink-soft">
-                  {setting === "morningBrief" ? (
+                  {setting === "ideaDigest" ? (
+                    <>Une heure après la clôture américaine, reçois les entrées, sorties et résultats simulés des idées IA à l’essai. Nécessite un canal Telegram actif. Aucun envoi sans activité ou position en cours.</>
+                  ) : setting === "morningBrief" ? (
                     <>À 8 h 45, heure de New York, les jours de séance, un message résume les plans
                       ouverts, les échéances proches et le risque engagé. Aucun envoi sans actualité.</>
                   ) : (

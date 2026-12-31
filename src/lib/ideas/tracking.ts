@@ -109,6 +109,7 @@ async function advance(row: Row, now: number) {
       const updated = await prisma.ideaTracking.updateMany({
         where: { ideaId: idea.id, state: row.state, version: row.version },
         data: {
+          targetProgress: m.targetProgress?.toFixed(6),
           state: m.state, entryAt: m.entryAt ? new Date(m.entryAt) : undefined,
           entryPrice: m.entryPrice?.toFixed(6), exitAt: m.exitAt ? new Date(m.exitAt) : undefined,
           exitPrice: m.exitPrice?.toFixed(6), netPct: m.netPct?.toFixed(6),
@@ -133,7 +134,7 @@ const repairs = shared.__ideaRepairs ??= new Map<string, number>();
 
 /** Un échec par titre ne bloque ni les autres idées ni le portefeuille libre. */
 export async function trackIdeas(now = Date.now()) {
-  if (shared.__trackingIdeas) return;
+  if (shared.__trackingIdeas) return false;
   shared.__trackingIdeas = true;
   try {
     const active = { in: ["WAITING", "OPEN"] };
@@ -145,6 +146,7 @@ export async function trackIdeas(now = Date.now()) {
       try { await advance(row, now); }
       catch (e) { console.error("[ideas] suivi", row.idea.symbol, e); }
     }
+    return true;
   } finally {
     shared.__trackingIdeas = false;
   }

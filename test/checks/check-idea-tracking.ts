@@ -56,3 +56,27 @@ assert.deepEqual(expiries([61,30,31,32,33,30,25].map(d=>d*86400),"1970-01-01"),[
 const end = bar(start+2*STEP_MS,100,104);
 assert.equal(measureIdeaPlan(plan,[bar(start),end],later).gapAt,start+STEP_MS);
 assert.equal(measureIdeaPlan(plan,[bar(start),bar(start+STEP_MS,100,101,97),end],later).state,"STOPPED");
+
+const {digestDay,digestText} = await import("../../src/lib/ideas/digest.ts");
+assert.equal(digestDay(sessionClose(day)+3599999),null);
+assert.equal(digestDay(sessionClose(day)+3600000),day);
+assert.equal(digestDay(Date.parse("2026-12-25T23:00Z")),null);
+assert.equal(digestDay(Date.parse("2026-12-28T21:59Z")),null);
+const digestRow = {idea:{provider:"claude",symbol:"SPY",direction:"PUT",run:{promptVersion:4}},
+  version:1,state:"STOPPED",entryAt:new Date(start),exitAt:new Date(start+STEP_MS),
+  optionState:"CLOSED",buyAt:null,sellAt:new Date(start+STEP_MS),netPct:-2.1,optionNet:-15};
+assert.match(digestText(day,[digestRow])!, /SPY ↓ entrée titre · stop -2,10 % · option vendue -15,00/);
+assert.equal(digestText("2026-12-28",[digestRow]),null);
+assert.match(digestText("2026-12-28",[{...digestRow,state:"OPEN",exitAt:null}])!,/titre ouvert/);
+assert.equal(both.targetProgress,undefined);
+const near = measureIdeaPlan(plan,[bar(start,99,102.8),bar(start+STEP_MS,100,104,97)],later);
+assert.ok(near.targetProgress! > 0.9 && near.targetProgress! < 1);
+const [diag] = scoreIdeas([{...base,optionNet:-1,excessHour:0.5},
+  {...base,state:"STOPPED",targetProgress:0.9,netPct:-1,excessHour:-0.1}]);
+assert.equal(diag.title?.factor,2);
+assert.equal(diag.title?.payoff,2);
+assert.equal(diag.divergence,1);
+assert.equal(diag.lossesAtStop,1);
+assert.equal(diag.near,1);
+assert.equal(diag.excess?.mean,0.2);
+assert.equal(scoreIdeas([base])[0].title?.factor,null);

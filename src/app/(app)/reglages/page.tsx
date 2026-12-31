@@ -100,7 +100,7 @@ async function NotifsTab({ userId }: { userId: string }) {
   const [user, ideas, discord] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
-      select: { morningBrief: true, aiIdeas: true },
+      select: { morningBrief: true, aiIdeas: true, ideaDigest: true },
     }),
     getIdeasProviders(),
     getDiscordSettings(userId),
@@ -109,6 +109,7 @@ async function NotifsTab({ userId }: { userId: string }) {
     <NotificationsPanel
       channels={channels}
       morningBrief={user?.morningBrief ?? true}
+      ideaDigest={user?.ideaDigest ?? false}
       aiIdeas={user?.aiIdeas ?? false}
       ideasProviders={ideas.providers.map(({ label, routeLabel, solicited, title }) => ({
         label,

@@ -52,6 +52,27 @@ function Table({ data, split }: { data: Scores; split?: "regime" | "symbol" }) {
   );
 }
 
+function Diagnostics({data}: {data: Scores}) {
+  const ratio = (x: number | null) => x == null ? "—" : x.toFixed(2).replace(".", ",");
+  return <details>
+    <summary className="cursor-pointer text-accent">Pertes, objectifs manqués et comparaison au SPY</summary>
+    {data.map(r => <div key={[r.provider,r.prompt,r.version].join("-")} className="mt-3 space-y-1 text-xs">
+      <strong>{author(r.provider)} v{r.prompt} · suivi {r.version}</strong>
+      {([["Titre",r.title],["Option",r.options]] as const).map(([label,s]) => s &&
+        <p key={label}>{label} · {s.n} clôtures · Net {cash(s.balance)} · Espérance observée {cash(s.mean)}
+          {" · "}Profit factor {ratio(s.factor)} · Gain moyen / perte moyenne {ratio(s.payoff)}</p>)}
+      <p>Pertes sur le titre · {r.lossesAtStop} au stop · {r.lossesAtTime} à la date limite</p>
+      {r.misses > 0 && <p>Objectif manqué de peu dans {r.near} cas sur {r.misses} sorties sans cible mesurables.</p>}
+      {r.paired > 0 && <p>Option perdante malgré un titre gagnant dans {r.divergence} cas sur {r.paired} comparables.</p>}
+      {r.excess && <p>Écart brut moyen au SPY à 1 h · {ratio(r.excess.mean)} points sur {r.excess.n} mesures du labo.</p>}
+    </div>)}
+    <p className="mt-2 text-xs text-ink-soft">Le profit factor divise les gains cumulés par les pertes cumulées en valeur absolue.
+      Un objectif manqué de peu suppose au moins 90 % du trajet parcouru avant la sortie, hors bougie du stop.
+      Le labo mesure séparément la performance à une heure dans le sens de l’idée.
+      Une perte sur option peut aussi venir du spread, du délai ou de la volatilité. Ces chiffres ne permettent pas d’isoler la perte de valeur temps.</p>
+  </details>;
+}
+
 export async function IdeaScores() {
   const { summary, bySymbol, byRegime, recent } = await ideaScores();
   return (
@@ -68,6 +89,7 @@ export async function IdeaScores() {
             <h3 className="font-medium">{origin === "LIVE" ? "Suivi prospectif" : "Idées antérieures rejouées · titre seul"}</h3>
             {!data.length ? <p className="text-xs text-ink-soft">En attente des prochaines idées.</p> : <>
               <Table data={data} />
+              <Diagnostics data={data} />
               {data.map(r => <p key={[r.provider,r.prompt,r.version].join("-")} className="text-xs text-ink-soft">
                 {author(r.provider)} v{r.prompt} · suivi {r.version} · {r.waiting} en attente · {r.open} en position · {r.expired} expirées
                 {" · "}{r.gap} ouvertures au-delà de la cible · {r.missing} historiques incomplets
