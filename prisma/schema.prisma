@@ -1526,3 +1526,165 @@ model DiscordNotice {
   @@map("discord_notices")
   @@schema("app")
 }
+
+// =============================================================================
+// Spécialistes par titre (pilote, janv. 2027 — lib/specialists) : un auteur
+// (Claude, Codex) donne un avis sur UN titre quand le Radar y retient un
+// signal, à partir du dossier du titre figé à la détection. Tables en ajout
+// seul pour l'app existante : rien ici n'est lu par le Radar, les idées du
+// matin, les portefeuilles ou le laboratoire.
+// =============================================================================
+
+/// Mémoire par action : un fait daté sur un titre. `first_seen_at` (première
+/// fois que l'app a vu ce contenu) décide si un dossier pouvait le connaître ;
+/// un contenu corrigé par sa source crée une révision, l'ancienne reste.
+model SpecialistFact {
+  id          String    @id @default(uuid())
+  symbol      String
+  /// "NEWS" (titre de presse relevé par le Radar) | "EARNINGS" (prochaine date de résultats)
+  kind        String
+  source      String
+  /// Identité stable du fait chez sa source : adresse normalisée, ou clé du type
+  refKey      String    @map("ref_key")
+  revision    Int       @default(1)
+  /// Date annoncée par la source ; null si le fait n'en porte pas
+  publishedAt DateTime? @map("published_at")
+  /// Heure du relevé qui a porté ce contenu pour la première fois
+  firstSeenAt DateTime  @map("first_seen_at")
+  ingestedAt  DateTime  @map("ingested_at")
+  contentHash String    @map("content_hash")
+  /// Titre borné à une ligne — ni résumé ni texte d'article
+  excerpt     String
+  /// Gardée pour l'audit : jamais chargée, jamais montrée à un modèle
+  url         String?
+
+  @@unique([symbol, kind, refKey, revision])
+  @@index([symbol, kind, firstSeenAt])
+  @@map("specialist_facts")
+  @@schema("app")
+}
+
+/// Journal des relevés d'une source pour un titre : distingue « la source a
+/// répondu et il n'y a rien » de « la source n'a pas répondu ».
+model SpecialistRead {
+  symbol     String
+  /// "NEWS" | "EARNINGS"
+  kind       String
+  /// Instant où la source a été interrogée
+  observedAt DateTime @map("observed_at")
+  ok         Boolean
+  items      Int
+  ingestedAt DateTime @map("ingested_at")
+
+  @@id([symbol, kind, observedAt])
+  @@map("specialist_reads")
+  @@schema("app")
+}
+
+/// Un signal du Radar vu par le pilote, admis ou écarté (avec son motif), sous
+/// une version du protocole. Admis, il porte le dossier figé remis à
+/// l'identique aux deux auteurs, et la mesure à laquelle l'avis sera comparé.
+model SpecialistEvent {
+  id               String   @id @default(uuid())
+  /// `radar_signals.id`
+  signalId         String   @map("signal_id")
+  protocolVersion  Int      @map("protocol_version")
+  /// "LIVE" (appels réels) | "SIMULATED" (faux modèle interne) — jamais mélangés
+  mode             String
+  symbol           String
+  direction        Int
+  /// Jour de bourse NY
+  day              String
+  /// Tiers de la fenêtre utile où tombe l'entrée (1 à 3) ; null hors fenêtre
+  tier             Int?
+  /// Réserve la place du tiers : "<jour>#<tiers>" pour un événement réel admis, null sinon
+  slotKey          String?  @unique @map("slot_key")
+  detectedAt       DateTime @map("detected_at")
+  /// Ouverture de la bougie d'entrée de la mesure Radar
+  entryAt          DateTime @map("entry_at")
+  /// Dernier instant où un avis compte
+  deadlineAt       DateTime @map("deadline_at")
+  /// "ADMITTED" | "EXCLUDED"
+  status           String
+  /// Motif d'exclusion (`Exclusion` de lib/specialists/admission.ts)
+  exclusion        String?
+  detail           String?
+  /// Issue de référence : signal_outcomes RADAR / LIVE / 1h de ce signal, sous ces versions
+  strategyVersion  Int      @map("strategy_version")
+  executionVersion Int      @map("execution_version")
+  promptVersion    Int      @map("prompt_version")
+  /// Dossier figé (`Dossier` de lib/specialists/dossier.ts), son empreinte et le texte remis
+  dossier          Json?
+  dossierHash      String?  @map("dossier_hash")
+  brief            String?
+  createdAt        DateTime @map("created_at")
+
+  tasks SpecialistTask[]
+
+  @@unique([signalId, protocolVersion])
+  @@index([day, mode])
+  @@index([symbol, detectedAt])
+  @@map("specialist_events")
+  @@schema("app")
+}
+
+/// Un auteur interrogé sur un événement : la tâche, sa réservation par un
+/// lanceur (tentative et bail) et l'avis rendu. Jamais relancée.
+model SpecialistTask {
+  id            String          @id @default(uuid())
+  eventId       String          @map("event_id")
+  event         SpecialistEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// "claude" | "codex"
+  provider      String
+  symbol        String
+  simulated     Boolean
+  /// `TaskState` de lib/specialists/queue.ts
+  state         String
+  /// Motif lisible (refus, indisponibilité) — jamais le message brut du fournisseur
+  detail        String?
+  detectedAt    DateTime        @map("detected_at")
+  deadlineAt    DateTime        @map("deadline_at")
+  queuedAt      DateTime        @map("queued_at")
+  /// Identifiant de la tentative en cours : seule sa réponse est acceptée
+  attempt       String?
+  leasedAt      DateTime?       @map("leased_at")
+  leaseUntil    DateTime?       @map("lease_until")
+  /// Heure serveur de la réponse ou de l'échec
+  receivedAt    DateTime?       @map("received_at")
+  model         String?
+  promptVersion Int             @map("prompt_version")
+  /// "SUIVRE" | "PASSER"
+  decision      String?
+  reason        String?
+  risk          String?
+  /// Blocs du dossier cités par l'avis
+  factRefs      Json?           @map("fact_refs")
+  /// Nature de l'échec (`FailureKind` de lib/ideas/status.ts)
+  failure       String?
+  /// Message brut du fournisseur, tronqué — jamais affiché
+  error         String?
+  /// null = consommation inconnue
+  inputTokens   Int?            @map("input_tokens")
+  outputTokens  Int?            @map("output_tokens")
+
+  @@unique([eventId, provider])
+  @@index([provider, simulated, state, deadlineAt])
+  @@map("specialist_tasks")
+  @@schema("app")
+}
+
+/// Appels réservés par auteur et par période (jour ou mois de bourse NY). La
+/// réservation précède l'appel et n'est jamais rendue : un appel dont on ne
+/// sait pas s'il est parti reste compté.
+model SpecialistBudget {
+  provider  String
+  /// "yyyy-mm-dd" ou "yyyy-mm"
+  period    String
+  /// Les appels du faux modèle sont comptés à part et sans plafond
+  simulated Boolean
+  calls     Int
+
+  @@id([provider, period, simulated])
+  @@map("specialist_budget")
+  @@schema("app")
+}

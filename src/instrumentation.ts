@@ -25,4 +25,13 @@ export async function register() {
   } catch (e) {
     console.error("[startup] démarrage moteur impossible:", e);
   }
+
+  // Pilote des spécialistes par titre : à part, coupé par défaut — son échec
+  // ne doit jamais empêcher le moteur ni le Radar de démarrer.
+  try {
+    const { startSpecialists } = await import("@/lib/specialists/worker");
+    startSpecialists();
+  } catch (e) {
+    console.error("[startup] pilote des spécialistes non démarré:", e);
+  }
 }

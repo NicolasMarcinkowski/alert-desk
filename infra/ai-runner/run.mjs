@@ -23,6 +23,9 @@
  *   node run.mjs once <claude|codex|all>    un passage tout de suite (--force : hors créneau,
  *                                           demande le jeton d'administration)
  *   node run.mjs check                      versions, connexions et accès à l'app
+ *   node run.mjs specialists [--for <ms>]   pilote des spécialistes par titre : une file par auteur,
+ *                                           servies en même temps et indépendamment (jeton
+ *                                           SPECIALISTS_RUNNER_TOKEN, route /api/admin/specialists)
  *   node run.mjs codex-login                connexion de Codex par code (machine sans navigateur)
  */
 
@@ -34,6 +37,10 @@ import path from "node:path";
 const APP_URL = (process.env.APP_URL ?? "http://app:3000").replace(/\/$/, "");
 const RUNNER_TOKEN = process.env.IDEAS_RUNNER_TOKEN || "";
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+/** Jeton propre au pilote des spécialistes : il n'ouvre que sa file, jamais la route du matin. */
+const SPECIALISTS_TOKEN = process.env.SPECIALISTS_RUNNER_TOKEN || "";
+const SPECIALISTS_POLL_MS = Number(process.env.SPECIALISTS_POLL_MS) || 5_000;
+const SPECIALISTS_IDLE_MS = Number(process.env.SPECIALISTS_IDLE_MS) || 60_000;
 const PROVIDERS = (process.env.AI_PROVIDERS ?? "claude,codex")
   .split(",")
   .map((s) => s.trim())
@@ -100,7 +107,7 @@ function run(command, args, { input = "", env, cwd, inherit = false, timeoutMs =
 
 const lastLine = (text) => text.trim().split("\n").filter(Boolean).pop()?.slice(0, 300) ?? "";
 
-async function callClaude(prompt, schema, cwd) {
+async function callClaude(prompt, schema, cwd, timeoutMs = CLI_TIMEOUT_MS) {
   const args = [
     "-p",
     "--output-format", "json",
@@ -116,6 +123,7 @@ async function callClaude(prompt, schema, cwd) {
   const { code, stdout, stderr } = await run("claude", args, {
     input: prompt.user,
     cwd,
+    timeoutMs,
     env: cliEnv(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"], {
       DISABLE_AUTOUPDATER: "1",
       DISABLE_TELEMETRY: "1",
@@ -135,9 +143,14 @@ async function callClaude(prompt, schema, cwd) {
   const model = used ?? process.env.CLAUDE_MODEL ?? "modèle par défaut";
   const label = `${model} (Claude Code)`;
   if (!result) throw Object.assign(new Error(lastLine(stderr) || `claude : code ${code}`), { label });
-  if (result.is_error || !result.structured_output) {
+  if (result.is_error) {
     const why = result.result || result.subtype || `code ${code}`;
     throw Object.assign(new Error(String(why).slice(0, 300)), { label });
+  }
+  // Réponse en prose, sans sortie structurée : un message FIXE. La prose du modèle n'est pas un
+  // message d'erreur — l'app y chercherait « limite », « crédit » ou « connexion » et suspendrait l'auteur.
+  if (!result.structured_output) {
+    throw Object.assign(new Error("réponse hors schéma : aucune sortie structurée"), { label });
   }
   const u = result.usage ?? {};
   return {
@@ -149,7 +162,7 @@ async function callClaude(prompt, schema, cwd) {
   };
 }
 
-async function callCodex(prompt, schema, cwd) {
+async function callCodex(prompt, schema, cwd, timeoutMs = CLI_TIMEOUT_MS) {
   const schemaFile = path.join(cwd, "schema.json");
   const outFile = path.join(cwd, "answer.json");
   await writeFile(schemaFile, JSON.stringify(schema));
@@ -173,6 +186,7 @@ async function callCodex(prompt, schema, cwd) {
     // Codex n'a pas de consigne système séparée : elle précède le tableau
     input: `${prompt.system}\n\n${prompt.user}`,
     cwd,
+    timeoutMs,
     env: cliEnv(["CODEX_HOME"]),
   });
   const label = `${process.env.CODEX_MODEL ?? "modèle par défaut"} (Codex)`;
@@ -317,6 +331,76 @@ async function pass(provider, { force = false } = {}) {
   }
 }
 
+async function specialistsApi(body) {
+  const res = await fetch(`${APP_URL}/api/admin/specialists`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${SPECIALISTS_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(`app : HTTP ${res.status}${data?.error ? ` (${data.error})` : ""}`);
+  return data;
+}
+
+/**
+ * Pilote des spécialistes : une tâche pour un auteur. L'app réserve la tâche
+ * (tentative, bail, budget) et dit combien de temps l'appel peut durer ; la
+ * réponse n'est acceptée que pour cette tentative. Une ligne de commande non
+ * connectée ne réserve rien : un appel perdu resterait compté au budget.
+ * Rend l'état de la file (« claimed » si une tâche a été servie).
+ */
+async function specialistPass(provider) {
+  // Une déconnexion n'est pas gardée une heure : elle est revérifiée toutes les cinq minutes
+  let login = await loginState(provider, LOGIN_TTL_MS);
+  if (login.ok === false) login = await loginState(provider, LOGIN_FRESH_MS);
+  if (login.ok === false) return "login";
+  const claim = await specialistsApi({ claim: true, provider });
+  if (claim.status !== "claimed") return claim.status;
+  const ticket = { task: claim.task, attempt: claim.attempt, provider, promptVersion: claim.promptVersion };
+  const cwd = await mkdtemp(path.join(tmpdir(), `specialists-${provider}-`));
+  try {
+    let body;
+    try {
+      const r = await CALLERS[provider](claim.prompt, claim.schema, cwd, claim.timeoutMs);
+      body = {
+        answer: { ...ticket, model: r.model, output: r.output, inputTokens: r.inputTokens, outputTokens: r.outputTokens },
+      };
+    } catch (e) {
+      logins.delete(provider);
+      body = { failure: { ...ticket, model: e.label ?? provider, error: e.message } };
+    }
+    const result = await specialistsApi(body);
+    log(provider, "·", claim.symbol, "·", result.status, result.detail ?? "");
+    return "claimed";
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+/** La file d'un auteur, servie sans jamais attendre celle de l'autre. */
+async function specialistsLoop(provider, until) {
+  let last = "";
+  for (;;) {
+    let state = "erreur";
+    try {
+      state = await specialistPass(provider);
+    } catch (e) {
+      log(provider, "·", e.message);
+    }
+    if (state !== "claimed" && state !== "idle" && state !== last) log(provider, "· file :", state);
+    last = state;
+    if (until && Date.now() >= until) return;
+    // Une tâche vient d'être servie : la suivante est demandée tout de suite
+    if (state === "claimed") continue;
+    // Une tâche ne vit que 90 secondes : après une erreur passagère (app qui redémarre) on redemande vite.
+    // L'attente longue ne vaut que quand l'app dit qu'il n'y aura rien (pilote coupé, auteur suspendu ou déconnecté).
+    const wait = state === "off" || state === "suspended" || state === "login" ? SPECIALISTS_IDLE_MS : SPECIALISTS_POLL_MS;
+    await sleep(until ? Math.max(0, Math.min(wait, until - Date.now())) : wait);
+    if (until && Date.now() >= until) return;
+  }
+}
+
 async function check() {
   for (const [name, args, env] of [
     ["claude", ["--version"], cliEnv([])],
@@ -357,6 +441,15 @@ if (mode === "check") {
     });
   }
   process.exit(failed ? 1 : 0);
+} else if (mode === "specialists") {
+  if (!SPECIALISTS_TOKEN) {
+    log("SPECIALISTS_RUNNER_TOKEN absent : rien à faire");
+    process.exit(1);
+  }
+  const at = process.argv.indexOf("--for");
+  const span = at > 1 ? Number(process.argv[at + 1]) : 0;
+  log(`pilote des spécialistes démarré · ${PROVIDERS.join(", ")} · app ${APP_URL}`);
+  await Promise.all(PROVIDERS.map((provider) => specialistsLoop(provider, span > 0 ? Date.now() + span : 0)));
 } else if (mode === "loop") {
   if (!RUNNER_TOKEN && !ADMIN_TOKEN) {
     log("IDEAS_RUNNER_TOKEN absent : rien à faire");
@@ -370,6 +463,6 @@ if (mode === "check") {
     await sleep(LOOP_MS);
   }
 } else {
-  console.error("usage : run.mjs loop | once <claude|codex|all> [--force] | check | codex-login");
+  console.error("usage : run.mjs loop | once <claude|codex|all> [--force] | check | codex-login | specialists [--for <ms>]");
   process.exit(2);
 }

@@ -49,6 +49,7 @@ jobs:
           node test/check-outcomes-statistics.mjs
           node test/check-skill-radar.mjs
           node infra/ai-runner/test_run.mjs
+          node infra/ai-runner/test_specialists.mjs
           node test/check-healthcheck.mjs
 
   # ─────────────────────────────────────────────────────────────

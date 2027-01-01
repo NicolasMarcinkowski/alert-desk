@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/client";
 import { validateAuthToken, unauthorized } from "@/lib/api/validation";
 import { engineStatus } from "@/lib/engine/runtime";
 import { getHealthSnapshot } from "@/lib/ops/health";
+import { specialistsHealth } from "@/lib/specialists/queries";
 
 export async function GET(request: Request) {
   if (!validateAuthToken(request, "ADMIN_TOKEN")) return unauthorized();
@@ -41,6 +42,8 @@ export async function GET(request: Request) {
       }).catch(()=>null),
       paper: await paperHealth().catch(() => null),
       gateway: await gatewayHealth().catch(() => null),
+      // Pilote des spécialistes par titre : interrupteurs et tâches des dernières 24 h, sans dossier ni avis
+      specialists: await specialistsHealth().catch(() => null),
     });
   } catch (e) {
     return Response.json(

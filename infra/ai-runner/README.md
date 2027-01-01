@@ -125,3 +125,28 @@ le Laboratoire sous les clés `idee_ia_claude` et `idee_ia_codex`.
 docker compose -f docker-compose.prod.yaml -f infra/ai-runner/compose.yaml stop ai-runner
 mv ai-runner.env ai-runner.env.disabled
 ```
+
+## Pilote des spécialistes par titre (non activé)
+
+Le lanceur sait aussi servir le pilote `lib/specialists` (voir
+`docs/specialistes.md`) : `node run.mjs specialists`. Une boucle par auteur,
+indépendantes — un auteur lent ou en panne ne retarde jamais l'autre. Toutes
+les cinq secondes chacune demande à l'application la tâche la plus urgente de
+SA file ; l'application réserve la tâche (tentative, bail, budget) et dit
+combien de temps l'appel peut durer, 60 secondes au plus. La réponse n'est
+acceptée que pour cette tentative. Une ligne de commande non connectée ne
+réserve rien.
+
+Ce mode a son propre jeton, `SPECIALISTS_RUNNER_TOKEN`, et sa propre route,
+`/api/admin/specialists`. Le jeton du matin n'y donne pas accès, et celui-ci
+n'ouvre pas la route du matin. Sans lui, le mode s'arrête aussitôt.
+
+Aucun service Docker ne lance ce mode : `compose.yaml` ne démarre que `loop`.
+Le jour où les appels réels seront décidés, il faudra un second service (même
+image, commande `specialists`, le jeton du pilote à la place de celui du
+matin), et côté application `SPECIALISTS_ENABLED=1` et `SPECIALISTS_MODE=live`.
+Jamais essayé avec un vrai modèle : on ne sait pas si `claude -p` et
+`codex exec` répondent en 60 secondes depuis le NAS.
+
+Essai hors ligne (fausse application, fausses lignes de commande, aucun modèle
+appelé) : `node infra/ai-runner/test_specialists.mjs`.
