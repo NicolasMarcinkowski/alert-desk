@@ -1,3 +1,4 @@
+import { premiumStep } from "@/lib/notify/milestones";
 import { nyDay } from "@/lib/marketdata/ny-time";
 import { sessionClose } from "@/lib/ideas/calendar";
 
@@ -8,7 +9,7 @@ export function radarStep(start:number, now:number, previous:number, milestone:n
   const close = sessionClose(nyDay(start));
   const end = Math.min(start+60*minute,close);
   const due = Math.min(end, stopAt ?? end);
-  if (now > due+30*minute) return {outcome:"INCOMPLETE",milestone,quote:null};
+  if (now > due+30*minute) return {outcome:"INCOMPLETE",milestone,level:0,quote:null};
   if (!q || !(q.time > Math.max(previous,start) && q.time <= Math.min(close,now)) ||
       now-q.time > 25*minute || !(q.spot>0 && q.bid>0 && ask>0) ||
       ![q.spot,q.bid,ask].every(Number.isFinite)) return null;
@@ -16,6 +17,6 @@ export function radarStep(start:number, now:number, previous:number, milestone:n
   const stopped = !!stopAt || (q.time <= end && invalid !== null &&
     (right==="CALL" ? q.spot < invalid : q.spot > invalid));
   const outcome = stopped ? "STOP" : q.time>=end ? "TIME" : null;
-  const reached = [100,50,20].find(p => q.bid*100 >= ask*(100+p)-1e-8) ?? 0;
-  return {outcome,milestone:Math.max(milestone,reached),quote:q};
+  const reached = premiumStep(ask, q.bid);
+  return {outcome,milestone:Math.max(milestone,reached),level:reached,quote:q};
 }

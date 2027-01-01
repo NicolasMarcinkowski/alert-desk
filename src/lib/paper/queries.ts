@@ -1,3 +1,4 @@
+import { signalCode } from "@/lib/notify/reference";
 /**
  * Portefeuille simulé — lecture pour l'onglet Idées IA (serveur).
  */
@@ -148,7 +149,7 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     },
     positions: state.positions.map((p) => ({
       ref: p.ref,
-      label: `${p.symbol} ${p.right === "CALL" ? "call" : "put"} ${p.strike} · ${p.expiry}`,
+      label: `${signalCode("paper:"+p.fillId)} · ${p.symbol} ${p.right === "CALL" ? "call" : "put"} ${p.strike} · ${p.expiry}`,
       contracts: p.contracts,
       price: p.priceCents / 100,
       cost: p.costCents / 100,
@@ -179,7 +180,7 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
               : "unfilled",
         detail: o.rejected ?? f?.note ?? null,
         contract: f?.contract
-          ? `${o.symbol} ${f.right === "CALL" ? "call" : "put"} ${Number(f.strike)} · ${f.expiry}`
+          ? `${signalCode("paper:"+(f.closesFillId ?? f.id))} · ${o.symbol} ${f.right === "CALL" ? "call" : "put"} ${Number(f.strike)} · ${f.expiry}`
           : null,
         contracts: f?.contracts ?? null,
         price: usd(f?.price),

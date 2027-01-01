@@ -1,3 +1,4 @@
+import { signalCode } from "@/lib/notify/reference";
 import { Candles } from "./candles";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
@@ -253,7 +254,7 @@ export default async function Radar({
               className="space-y-2 border-b border-edge py-3 text-sm"
             >
               <p>
-                <strong>{row.symbol}</strong> · {stamp.format(row.detected)} ·{" "}
+                <strong>{row.symbol}</strong> · <span className="font-mono text-xs text-ink-soft">{signalCode("radar:"+row.id)}</span> · {stamp.format(row.detected)} ·{" "}
                 {b.minutes} min · {b.direction > 0 ? "↑" : "↓"}{" "}
                 {b.patterns.join(" + ")} · {b.score}/100
               </p>

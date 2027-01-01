@@ -1,7 +1,8 @@
+import { stepLabel, stepName, reachedOrPassed } from "@/lib/notify/milestones";
 import { prisma } from "@/lib/db/client";
 import { chainOnce } from "@/lib/options/contract-quote";
 import { currentChain, matchesContract } from "@/lib/options/quote-validity";
-import { change, money, displayContract, drainNotices } from "@/lib/notify/follow";
+import { change, money, displayContract, drainNotices, identify, pnlIcon } from "@/lib/notify/follow";
 import { radarStep } from "./watch";
 import type { RadarWatch } from "@/generated/prisma";
 
@@ -32,29 +33,33 @@ async function advance(w: RadarWatch, now: number) {
     result = step({time,bid:leg.bid!,spot:chain.spot});
   }
   if (!result) return;
-  const {quote,outcome,milestone} = result;
+  const {quote,outcome,milestone,level} = result;
   const ref = "radar:"+w.signalId;
-  const status = outcome==="INCOMPLETE"?"SUIVI INCOMPLET":outcome?"CLOSE":"UPDATE";
-  const reason = outcome==="STOP"?"Invalidation observée":outcome==="TIME"?"Fin du suivi à 1 h":
-    outcome?(stopAt?"Invalidation observée, revente non cotée":"Aucune sortie mesurable"):"Palier atteint";
-  const card = {
+  const stage = outcome ? "CLOSE" : stepName(level);
+  const status = !quote ? "⚠️ SUIVI INCOMPLET" :
+    outcome ? "CLOSE "+pnlIcon(quote.bid-ask)+" "+change(ask,quote.bid) : "UPDATE "+stepLabel(level);
+  const reason = outcome==="STOP"?"🛑 Invalidation observée":outcome==="TIME"?"⏱ Fin du suivi à 1 h":
+    outcome?(stopAt?"Invalidation observée, revente non cotée":"Aucune sortie mesurable"):"Position simulée ouverte";
+  const card = identify(ref, {
     title:status+" · "+displayContract(w.contract),
-    description:quote ? money(ask)+" → "+money(quote.bid)+" acheteur · **"+change(ask,quote.bid)+"**\n"+reason+" · brut hors frais" : reason,
+    description:quote ? money(ask)+" → "+money(quote.bid)+" acheteur · **"+change(ask,quote.bid)+" brut**\n"+reason : reason,
     color:outcome?0x9278db:0xf0b741,
     footer:{text:"Radar · Simulation à l’essai · Yahoo différé, heure du titre"},
     timestamp:new Date(quote?.time??now).toISOString(),
-  };
+  });
   const queued = await prisma.$transaction(async tx => {
     const changed = await tx.radarWatch.updateMany({
       where:{signalId:w.signalId,outcome:null,observed:w.observed},
       data:{milestone,outcome,observed:quote?new Date(quote.time):undefined,bid:quote?.bid.toFixed(6)},
     });
-    if (!changed.count || (!outcome && milestone===w.milestone)) return false;
-    const users = await tx.discordNotice.findMany({where:{ref,stage:"OPEN",status:"SENT"},
-      select:{userId:true,route:true}});
+    if (!changed.count || (!outcome && (!level || (level>0 && level<=w.milestone)))) return false;
+    const sent = await tx.discordNotice.findMany({where:{ref},
+      select:{userId:true,route:true,stage:true,status:true}});
+    const users = sent.filter(u=>u.stage==="OPEN" && u.status==="SENT" &&
+      (outcome || !reachedOrPassed(stage,sent.filter(s=>s.userId===u.userId).map(s=>s.stage))));
     if (!users.length) return false;
     await tx.discordNotice.createMany({
-      data:users.map(u=>({...u,ref,card,stage:outcome?"CLOSE":"UP"+milestone,status:"READY"})),
+      data:users.map(({userId,route})=>({userId,route,ref,card,stage,status:"READY"})),
       skipDuplicates:true,
     });
     return true;

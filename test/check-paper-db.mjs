@@ -319,16 +319,29 @@ try {
     market.timeMs = at("10:05");
     Date.now = () => at("10:20");
     await watchRadar(Date.now());
-    assert.match(calls.at(-2).card.title,/UPDATE/);
+    assert.match(calls.at(-2).card.title,/UPDATE 🟢 \+25 %/);
+    const refCode = calls.at(-2).card.footer.text.split(" ")[0];
+    assert.match(refCode,/^#R-/);
+    assert.ok(calls.at(-1).card.footer.text.startsWith(refCode));
     const total = calls.length;
     await watchRadar(Date.now());
     assert.equal(calls.length,total);
+    market.timeMs = at("10:10");
+    market.quotes["NVDA|C|150"] = [1,1.05];
+    Date.now = () => at("10:25");
+    await watchRadar(Date.now());
+    assert.match(calls.at(-2).card.title,/UPDATE 🔴 -50 %/);
+    market.timeMs = at("10:15");
+    market.quotes["NVDA|C|150"] = [1.50,1.55];
+    Date.now = () => at("10:30");
+    await watchRadar(Date.now());
+    assert.equal(calls.length,total+2,"aucun palier inférieur au rebond");
     market.timeMs = at("11:00");
     market.quotes["NVDA|C|150"] = [1.50,1.55];
     Date.now = () => at("11:15");
     await watchRadar(Date.now());
     assert.match(calls.at(-2).card.title,/CLOSE/);
-    assert.match(calls.at(-2).card.description,/-25,0 %/);
+    assert.match(calls.at(-2).card.description,/-25 %/);
     assert.equal((await db.radarWatch.findUniqueOrThrow({where:{signalId:"follow"}})).outcome,"TIME");
     // Stop observé sans acheteur, puis rebond du sous-jacent. Le stop reste acquis.
     await db.radarWatch.create({data:{signalId:"stop",symbol:"NVDA",contract,expiry,right:"CALL",

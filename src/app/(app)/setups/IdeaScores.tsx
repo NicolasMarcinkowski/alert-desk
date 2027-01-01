@@ -1,3 +1,4 @@
+import { signalCode } from "@/lib/notify/reference";
 import { ideaScores } from "@/lib/ideas/score-query";
 import { formatPrice } from "@/lib/utils/format";
 
@@ -113,7 +114,7 @@ export async function IdeaScores() {
           Le recul porte sur les résultats réalisés, hors positions ouvertes.</p>
         <div className="divide-y divide-edge-soft">
           {recent.map(r => <div key={r.ideaId} className="py-2 text-xs">
-            <strong>{r.idea.runDay} · {author(r.idea.provider)} v{r.idea.run.promptVersion} · suivi {r.version} · {r.idea.symbol} {r.idea.direction === "CALL" ? "↑" : "↓"}</strong>
+            <strong>{signalCode("idea:"+r.ideaId)} · {r.idea.runDay} · {author(r.idea.provider)} v{r.idea.run.promptVersion} · suivi {r.version} · {r.idea.symbol} {r.idea.direction === "CALL" ? "↑" : "↓"}</strong>
             {r.origin === "BACKFILL" && " · Rejoué"}
             <p>Titre · {states[r.state]} {r.entryPrice && formatPrice(Number(r.entryPrice))}
               {r.exitPrice && <> → {formatPrice(Number(r.exitPrice))} · {pct(Number(r.netPct) / 100)}</>}</p>

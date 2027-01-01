@@ -25,7 +25,7 @@ const step = (minutes:number, bid:number, spot=389, previous=0, milestone=0, del
 assert.equal(step(0,5),null);
 assert.equal(step(5,5,389,t+5*60000),null);
 assert.equal(step(1,5,389,0,0,26),null);
-assert.equal(step(5,4.8)?.milestone,20);
+assert.equal(step(5,4.8)?.milestone,0);
 assert.equal(step(10,6)?.milestone,50);
 assert.equal(step(11,5,389,0,50)?.milestone,50);
 assert.equal(step(12,8)?.milestone,100);
@@ -45,3 +45,19 @@ assert.ok(!currentChain(t+1,t));
 assert.equal(step(66,4,386,0,0,10),null);
 assert.equal(step(61,4,380)?.outcome,"TIME");
 assert.equal(radarStep(t,t+21*60000,0,0,"CALL",386,4,{time:t+6*60000,bid:2,spot:390},t+5*60000)?.outcome,"STOP");
+
+const {premiumStep, stepLabel, reachedOrPassed} = await import("../../src/lib/notify/milestones.ts");
+const {signalCode} = await import("../../src/lib/notify/reference.ts");
+assert.equal(step(5,5)?.level,25);
+assert.equal(step(12,3,389,0,50)?.level,-25);
+assert.equal(premiumStep(4,2),-50);
+assert.equal(premiumStep(4,1),-75);
+assert.equal(premiumStep(4,3.01),0);
+assert.equal(premiumStep(4,4.99),0);
+assert.equal(stepLabel(50),"🟢 +50 %");
+assert.equal(stepLabel(-25),"🔴 -25 %");
+assert.ok(reachedOrPassed("DOWN25",["DOWN50"]));
+assert.ok(!reachedOrPassed("UP25",["DOWN50"]));
+assert.ok(reachedOrPassed("UP50",["EXIT"]));
+assert.ok(reachedOrPassed("DOWN75",["CLOSE"]));
+assert.notEqual(signalCode("idea:123"),signalCode("paper:123"));

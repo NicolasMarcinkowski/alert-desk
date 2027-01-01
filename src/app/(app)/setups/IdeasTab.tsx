@@ -1,3 +1,4 @@
+import { signalCode } from "@/lib/notify/reference";
 import { IdeaScores } from "./IdeaScores";
 import { IdeaPotential } from "./IdeaPotential";
 import { followedResults } from "@/lib/ideas/results";
@@ -26,7 +27,7 @@ function IdeaCard({ idea }: { idea: IdeaView }) {
           {idea.triggered ? "Entrée franchie" : "Idée IA à l'essai"}
         </Stamp>
         <span className="ml-auto text-xs text-ink-soft">
-          {idea.author} · idée du {day(idea.day)}
+          {signalCode("idea:"+idea.id)} · {idea.author} · idée du {day(idea.day)}
         </span>
       </div>
       <p className="font-mono">

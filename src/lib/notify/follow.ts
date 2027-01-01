@@ -1,3 +1,5 @@
+import { signalCode } from "./reference";
+import { reachedOrPassed } from "./milestones";
 import type { DiscordNotice } from "@/generated/prisma";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/client";
@@ -5,7 +7,11 @@ import { userChannels } from "./dispatch";
 import { editDiscordMessage, postDiscordMessage, type DiscordCard } from "./discord";
 
 export const money = (v:number) => v.toFixed(2).replace(".",",") + " $";
-export const change = (a:number,b:number) => (b>a?"+":"") + ((b/a-1)*100).toFixed(1).replace(".",",") + " %";
+export const change = (a:number,b:number) => (b>a?"+":"") + ((b/a-1)*100).toFixed(1).replace(/\.0$/,"").replace(".",",") + " %";
+export const pnlIcon = (value:number) => value > 0 ? "🟢" : value < 0 ? "🔴" : "⚪";
+export function identify(ref:string, card:DiscordCard) {
+  return {...card,footer:{text:signalCode(ref)+" · "+card.footer.text}};
+}
 
 export function displayContract(occ:string) {
   const match = /^([A-Z.]+)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(occ);
@@ -29,10 +35,14 @@ async function destination(userId: string, ref: string) {
 export async function notice(userId: string, ref: string, stage: string, card: DiscordCard) {
   const key = { userId, ref, stage };
   if (await prisma.discordNotice.findUnique({ where: { userId_ref_stage: key } })) return;
+  if (stage !== "CLOSE" && stage !== "OPEN") {
+    const prior = await prisma.discordNotice.findMany({where:{userId,ref},select:{stage:true}});
+    if (reachedOrPassed(stage, prior.map(p=>p.stage))) return;
+  }
   const hook = await destination(userId, ref);
   if (!hook) return;
   const [row] = await prisma.discordNotice.createManyAndReturn({
-    data: [{...key, route:hashRoute(hook), card:{...card}, status:"READY"}], skipDuplicates:true,
+    data: [{...key, route:hashRoute(hook), card:identify(ref,card), status:"READY"}], skipDuplicates:true,
   });
   if (row) await deliver(row);
 }
@@ -59,9 +69,9 @@ async function deliver(row: DiscordNotice) {
     where:{userId_ref_stage:{userId,ref,stage:"OPEN"}},
   });
   if (opening?.status === "READY" || opening?.status === "PENDING") return;
-  if (stage.startsWith("UP")) {
+  if (stage !== "CLOSE") {
     const later = await prisma.discordNotice.findFirst({where:{userId,ref,
-      OR:[{stage:"CLOSE"},{stage:{startsWith:"UP"},createdAt:{gt:row.createdAt}}]}});
+      OR:[{stage:"CLOSE"},{stage:{not:"OPEN"},createdAt:{gt:row.createdAt}}]}});
     if (later) return update("SUPERSEDED");
   }
   const eligible = await subscribed(userId,ref);

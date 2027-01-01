@@ -109,6 +109,7 @@ async function record(
         signalId:id, symbol, contract:contract.occ, expiry:contract.expiry, right:contract.right,
         strike:contract.strike.toFixed(6),ask:contract.ask.toFixed(6),invalid:invalid?.toFixed(6),started:detected,
       }});
+      card.title = "🔵 OPEN · " + card.title;
       card.footer.text += " · Suivi simulé 1 h";
     } catch {
       follow = false;

@@ -1,3 +1,4 @@
+import { signalCode } from "@/lib/notify/reference";
 /**
  * Idées IA — passage quotidien. Avant l'ouverture américaine : photo des vingt
  * titres, appel du modèle, contrôle de chaque proposition, puis pour chaque
@@ -481,7 +482,7 @@ export async function runIdeas(
             params: {
               managedBy: "ideas",
               ideaId: row.id,
-              note: ideaNote(idea, PROVIDER_LABELS[provider], studies.get(idea.symbol)),
+              note: signalCode("idea:"+row.id)+" · "+ideaNote(idea, PROVIDER_LABELS[provider], studies.get(idea.symbol)),
             },
           },
         });
