@@ -123,7 +123,7 @@ function PortfolioCard({ view }: { view: PaperView }) {
       ))}
       {view.life === null ? (
         <p className="mt-3 text-ink-soft">
-          {`Pas encore ouvert : il partira de ${START} convertis en dollars au premier ordre de ${view.label}.`}
+          {`En attente d’initialisation · ${START} convertis en dollars dès qu’un abonnement aux idées IA est actif.`}
         </p>
       ) : (
         <>

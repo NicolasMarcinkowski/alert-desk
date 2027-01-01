@@ -36,22 +36,34 @@ export async function sendDiscord(webhookUrl: string, text: string, card?: Disco
  */
 export async function postDiscordMessage(
   webhookUrl: string,
-  text: string
-): Promise<SendResult & { messageId?: string }> {
+  text: string,
+  card?: DiscordCard,
+  resolveLink = false
+): Promise<SendResult & { messageId?: string; link?: string }> {
   try {
     const url = new URL(webhookUrl);
     url.searchParams.set("wait", "true");
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify(discordPayload(text, card)),
       signal: AbortSignal.timeout(10_000),
     });
     const body = await res.text();
     const result = fromResponse(res.status, res.ok ? "" : body, res.headers.get("retry-after"));
     if (!res.ok) return result;
-    const id = (JSON.parse(body) as { id?: unknown }).id;
-    return typeof id === "string" ? { ...result, messageId: id } : result;
+    const msg = JSON.parse(body);
+    if (typeof msg.id !== "string") return result;
+    let guild = msg.guild_id;
+    if (resolveLink && !guild && msg.channel_id) {
+      try {
+        const hook = await fetch(webhookUrl, { signal: AbortSignal.timeout(4000), redirect:"error" });
+        if (hook.ok) guild = (await hook.json()).guild_id;
+      } catch { /* L'envoi a réussi même si le lien est indisponible. */ }
+    }
+    const link = [guild,msg.channel_id,msg.id].every(x => typeof x === "string" && /^\d+$/.test(x))
+      ? `https://discord.com/channels/${guild}/${msg.channel_id}/${msg.id}` : undefined;
+    return { ...result, messageId: msg.id, link };
   } catch (e) {
     return fromError(e);
   }
@@ -61,7 +73,8 @@ export async function postDiscordMessage(
 export async function editDiscordMessage(
   webhookUrl: string,
   messageId: string,
-  text: string
+  text: string,
+  card?: DiscordCard
 ): Promise<SendResult> {
   try {
     const url = new URL(webhookUrl);
@@ -69,7 +82,7 @@ export async function editDiscordMessage(
     const res = await fetch(url, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify(discordPayload(text, card)),
       signal: AbortSignal.timeout(10_000),
     });
     return fromResponse(res.status, res.ok ? "" : await res.text(), res.headers.get("retry-after"));

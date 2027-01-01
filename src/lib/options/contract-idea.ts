@@ -28,6 +28,7 @@ const YEAR_MS = 365 * 86_400_000;
 const HOUR_MS = 3_600_000;
 
 export interface ContractIdea {
+  occ?: string;
   right: "CALL" | "PUT";
   /** yyyy-mm-dd */
   expiry: string;
@@ -121,6 +122,7 @@ export function contractIdea(input: {
   return {
     right,
     expiry: input.expiry,
+    occ: leg.contract,
     strike: leg.strike,
     ask: leg.ask,
     moves: movesFor({ right, spot: input.spot, strike: leg.strike, expiry: input.expiry, premium: leg.ask, now: input.now }),

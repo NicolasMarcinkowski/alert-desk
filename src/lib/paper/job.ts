@@ -11,6 +11,8 @@
  * qu'un relevé. Un portefeuille en échec n'arrête pas l'autre.
  */
 
+import { IDEA_PROVIDERS } from "@/lib/ideas/providers";
+import { isTradingDay } from "@/lib/ideas/calendar";
 import { prisma } from "@/lib/db/client";
 import { fetchOptionsChain } from "@/lib/marketdata/options-chain";
 import {
@@ -78,7 +80,7 @@ interface Clock {
 function clockAt(now: number): Clock {
   const today = nyDay(now);
   const minute = nyMinute(now);
-  const weekday = nyWeekday(now);
+  const weekday = nyWeekday(now) && isTradingDay(today);
   const closeMinute = sessionCloseMinute(today);
   return {
     now,
@@ -443,7 +445,20 @@ export async function runPaperTick(now = Date.now()): Promise<void> {
   m.running = true;
   try {
     const portfolios = await activePortfolios();
-    if (portfolios.length === 0) return;
+    if (portfolios.length < IDEA_PROVIDERS.length && await prisma.user.findFirst({
+      where: {aiIdeas:true}, select:{id:true},
+    })) {
+      for (const provider of IDEA_PROVIDERS) {
+        if (!portfolios.some(p => p.provider === provider)) {
+          try {
+            portfolios.push(await openPortfolio(provider));
+          } catch {
+            console.warn("[paper] initialisation différée",provider);
+          }
+        }
+      }
+    }
+    if (!isTradingDay(nyDay(now))) return;
     const clock = clockAt(now);
     for (const portfolio of portfolios) {
       try {

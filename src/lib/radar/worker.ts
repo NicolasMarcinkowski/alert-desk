@@ -9,6 +9,7 @@ import {
 } from "@/lib/outcomes/repository";
 import { radarInput } from "./outcome-input";
 import { prisma } from "@/lib/db/client";
+import { notice } from "@/lib/notify/follow";
 import { dispatchToUser } from "@/lib/notify/dispatch";
 import {
   currentStrategy,
@@ -100,9 +101,27 @@ async function record(
   };
   const text = radarMessage(input);
   const card = radarCard(input, detected);
+  const contract = input.contract;
+  let follow = contract?.occ && subscribers.some(s=>s.discord);
+  if (follow && contract?.occ) {
+    try {
+      await prisma.radarWatch.create({data:{
+        signalId:id, symbol, contract:contract.occ, expiry:contract.expiry, right:contract.right,
+        strike:contract.strike.toFixed(6),ask:contract.ask.toFixed(6),invalid:invalid?.toFixed(6),started:detected,
+      }});
+      card.footer.text += " · Suivi simulé 1 h";
+    } catch {
+      follow = false;
+      console.warn("[radar] suivi non enregistré",id);
+    }
+  }
   await Promise.all(
     subscribers.map(async (sub) => {
-      const result = await dispatchToUser(sub.userId, sub, text, "radar", card);
+      const tracked = follow && sub.discord;
+      const [result] = await Promise.all([
+        dispatchToUser(sub.userId, {...sub,discord:tracked?false:sub.discord}, text, "radar", card),
+        tracked ? notice(sub.userId,"radar:"+id,"OPEN",card) : undefined,
+      ]);
       if (Object.values(result).some((r) => !r.ok))
         console.warn("[radar] notification non livrée");
     }),

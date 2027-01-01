@@ -59,6 +59,7 @@ model User {
   alertRules           AlertRule[]
   tradePlans           TradePlan[]
   notificationChannels NotificationChannel[]
+  discordNotices DiscordNotice[]
   notificationDestinations NotificationDestination[]
   notificationRoutes NotificationRoute[]
 
@@ -1481,5 +1482,41 @@ model IdeaTracking {
   sellAsk Decimal? @map("sell_ask") @db.Decimal(18,6)
   optionNet Decimal? @map("option_net") @db.Decimal(18,4)
   @@map("idea_tracking")
+  @@schema("app")
+}
+
+model RadarWatch {
+  signalId String @id @map("signal_id")
+  symbol String
+  contract String
+  expiry String
+  right String
+  strike Decimal @db.Decimal(18,6)
+  ask Decimal @db.Decimal(18,6)
+  invalid Decimal? @db.Decimal(18,6)
+  started DateTime
+  observed DateTime?
+  bid Decimal? @db.Decimal(18,6)
+  milestone Int @default(0)
+  outcome String?
+  @@index([outcome, started])
+  @@map("radar_watches")
+  @@schema("app")
+}
+
+model DiscordNotice {
+  userId String @map("user_id")
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  ref String
+  stage String
+  route String
+  messageId String? @map("message_id")
+  link String?
+  card Json
+  status String @default("PENDING")
+  createdAt DateTime @default(now()) @map("created_at")
+  @@id([userId,ref,stage])
+  @@index([ref,stage])
+  @@map("discord_notices")
   @@schema("app")
 }

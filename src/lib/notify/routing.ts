@@ -39,7 +39,7 @@ export const CATEGORIES = [
     key: "ideas",
     label: "Idées IA",
     private: false,
-    events: "Niveau d’entrée d’une idée IA à l’essai franchi.",
+    events: "Entrées des idées IA à l’essai et suivi Discord des achats et sorties simulés des idées et portefeuilles.",
   },
   {
     key: "opportunities",
@@ -51,7 +51,7 @@ export const CATEGORIES = [
     key: "radar",
     label: "Radar",
     private: false,
-    events: "Figures de bougies retenues par le radar.",
+    events: "Signaux Radar et suivi Discord des contrats simulés pendant une heure.",
   },
 ] as const;
 

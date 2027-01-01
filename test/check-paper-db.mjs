@@ -101,6 +101,11 @@ try {
   Object.assign(market.spot, { NVDA: 151, AMD: 120, SPY: 740 });
   const buy = (patch) => ({ symbol: "NVDA", right: "CALL", expiryDays: 5, moneyness: "OTM1", contracts: 2, stopSpot: 144, targetSpot: 160, exitDays: 5, reason: "essai", ...patch });
 
+  await db.user.create({data:{id:"notices",email:"notices@example.invalid",aiIdeas:true}});
+  await runPaperTick(at("08:10"));
+  await runPaperTick(at("08:11"));
+  assert.equal(await db.paperPortfolio.count(),2);
+  assert.equal(await db.paperOrder.count(),0);
   // ── 08:30 : décisions du matin ──
   const claude = await recordDecision({
     provider: "claude", day: "2026-12-29", decidedAt: at("08:30"), lastClose, closes: [],
@@ -259,6 +264,68 @@ try {
     assert.equal(scores.summary.find(r=>r.origin==="BACKFILL").options,null);
   } finally { Date.now = clock; }
 
+  // Le webhook est factice. Aucun trafic extérieur.
+  process.env.ALLOWED_EMAILS = "notices@example.invalid";
+  process.env.APP_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  const {seal} = await import("../src/lib/crypto/index.ts");
+  const {notice} = await import("../src/lib/notify/follow.ts");
+  const {positionNotices} = await import("../src/lib/notify/position-job.ts");
+  const hook = "https://discord.invalid/api/webhooks/1/test";
+  await db.notificationChannel.create({data:{userId:"notices",type:"DISCORD",configEncrypted:seal(JSON.stringify({webhookUrl:hook}))}});
+  const marketFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (target,init) => {
+    if (!String(target).startsWith(hook)) return marketFetch(target);
+    assert.ok(String(target).startsWith(hook));
+    if (!init.method) return Response.json({guild_id:"42"});
+    const body = JSON.parse(init.body);
+    assert.deepEqual(body.allowed_mentions,{parse:[]});
+    calls.push({method:init.method,card:body.embeds[0]});
+    return Response.json({id:String(calls.length),channel_id:"12"});
+  };
+  const sampleCard = {title:"TSLA",description:"Contrat 1",color:1,footer:{text:"test"},timestamp:new Date().toISOString()};
+  const send = stage => notice("notices","radar:abc",stage,{...sampleCard,title:stage});
+  await Promise.all([send("OPEN"),send("OPEN")]);
+  await send("UP20");
+  await send("CLOSE");
+  await send("CLOSE");
+  assert.deepEqual(calls.map(c=>c.method),["POST","POST","PATCH","POST","PATCH"]);
+  assert.ok(calls[3].card.description.includes("https://discord.com/channels/42/12/1"));
+  assert.match(calls[4].card.description,/CLOSE/);
+  await db.notificationRoute.create({data:{userId:"notices",category:"radar",mode:"OFF"}});
+  await send("UP50");
+  assert.equal(calls.length,5);
+  await positionNotices(at("10:10"));
+  await positionNotices(at("11:30"));
+  assert.ok(calls.some(c=>c.card.title.startsWith("CLOSE") && c.card.description.includes("net")));
+  const before = calls.length;
+  await positionNotices(at("11:30"));
+  assert.equal(calls.length,before);
+  await db.notificationRoute.deleteMany({where:{userId:"notices"}});
+  await db.radarSubscription.create({data:{userId:"notices",discord:true,telegram:false}});
+  const {watchRadar} = await import("../src/lib/radar/watch-job.ts");
+  const expiry = "2027-01-08", contract = occ("NVDA",epoch(expiry),"C",150);
+  await db.radarWatch.create({data:{signalId:"follow",symbol:"NVDA",contract,expiry,right:"CALL",
+    strike:"150",ask:"2",invalid:"145",started:new Date(at("10:00"))}});
+  await notice("notices","radar:follow","OPEN",sampleCard);
+  try {
+    market.spot.NVDA = 150;
+    market.quotes["NVDA|C|150"] = [2.50,2.55];
+    market.timeMs = at("10:05");
+    Date.now = () => at("10:20");
+    await watchRadar(Date.now());
+    assert.match(calls.at(-2).card.title,/UPDATE/);
+    const total = calls.length;
+    await watchRadar(Date.now());
+    assert.equal(calls.length,total);
+    market.timeMs = at("11:00");
+    market.quotes["NVDA|C|150"] = [1.50,1.55];
+    Date.now = () => at("11:15");
+    await watchRadar(Date.now());
+    assert.match(calls.at(-2).card.title,/CLOSE/);
+    assert.match(calls.at(-2).card.description,/-25,0 %/);
+    assert.equal((await db.radarWatch.findUniqueOrThrow({where:{signalId:"follow"}})).outcome,"TIME");
+  } finally { Date.now=clock; }
   // ── Le journal ne se réécrit pas ──
   await assert.rejects(db.paperFill.update({ where: { id: c[0].id }, data: { price: "0.01" } }), /ajout seul/);
   await assert.rejects(db.paperOrder.delete({ where: { id: exit.id } }), /ajout seul/);
