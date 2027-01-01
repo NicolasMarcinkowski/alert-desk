@@ -12,7 +12,9 @@
  */
 
 import { IDEA_PROVIDERS } from "@/lib/ideas/providers";
-import { isTradingDay } from "@/lib/ideas/calendar";
+import { currentChain, matchesContract } from "@/lib/options/quote-validity";
+import { fetchDailyBars } from "@/lib/marketdata/bars";
+import { isTradingDay, sessionClose } from "@/lib/ideas/calendar";
 import { prisma } from "@/lib/db/client";
 import { fetchOptionsChain } from "@/lib/marketdata/options-chain";
 import {
@@ -36,7 +38,6 @@ import {
   pickLeg,
   type Leg,
 } from "./execution";
-import { PAPER_RULES } from "./rules";
 import {
   activePortfolios,
   dollars,
@@ -109,12 +110,7 @@ async function chainFor(symbol: string, now: number, expiration?: number): Promi
 /** La chaîne date-t-elle de la séance du jour, et d'après la décision ? */
 function chainUsable(chain: OptionsChain, clock: Clock, decidedAt: number): boolean {
   const at = chain.marketTimeMs;
-  return (
-    typeof at === "number" &&
-    nyDay(at) === clock.today &&
-    nyMinute(at) >= SESSION_OPEN_MINUTE &&
-    at >= decidedAt
-  );
+  return currentChain(at, clock.now) && at > decidedAt && chain.spot > 0;
 }
 
 const legsOf = (chain: OptionsChain, right: "CALL" | "PUT"): Leg[] =>
@@ -129,9 +125,11 @@ const legsOf = (chain: OptionsChain, right: "CALL" | "PUT"): Leg[] =>
  * Cours du sous-jacent, s'il est de la séance et récent. Un cours différé est
  * accepté : il fait constater un stop plus tard, jamais plus tôt.
  */
-function liveSpot(symbol: string, clock: Clock): number | null {
+function liveSpot(symbol: string, clock: Clock, after = 0): number | null {
   const q = quoteCache.get(symbol);
-  if (!q || clock.now - q.ts > QUOTE_MAX_AGE_MS || nyDay(q.ts) !== clock.today) return null;
+  if (!q || !(q.last > 0) || !Number.isFinite(q.last) || q.ts <= after) return null;
+  if (!currentChain(q.ts, clock.now)) return null;
+  if (!q.delayed && clock.now - q.ts > QUOTE_MAX_AGE_MS) return null;
   return q.last;
 }
 
@@ -184,13 +182,14 @@ async function fillOpen(
     return 0;
   }
   const chain = expiryEpoch(nearest.expiry) === epoch ? nearest : await chainFor(order.symbol, clock.now, epoch);
-  if (!chain || !chainUsable(chain, clock, decidedAt)) return 0;
+  if (!chain || expiryEpoch(chain.expiry) !== epoch || !chainUsable(chain, clock, decidedAt)) return 0;
 
   const leg = pickLeg(legsOf(chain, order.right), chain.spot, order.right, order.moneyness);
   if (!leg) {
     await unfilled(portfolio.id, order.id, "prix d'exercice introuvable à ce rang", clock.now);
     return 0;
   }
+  if (!matchesContract(order.symbol, chain.expiry, order.right, leg.strike, leg.contract)) return 0;
   const fill = openFill({ bid: leg.bid, ask: leg.ask, contracts: order.contracts, cashCents });
   if (!fill.ok) {
     if (!fill.retry) await unfilled(portfolio.id, order.id, fill.reason, clock.now);
@@ -264,12 +263,13 @@ async function fillClose(
     return s.cashDeltaCents;
   };
 
-  // Échéance passée sans revente (moteur arrêté ce jour-là) : il ne reste que la valeur intrinsèque
-  if (clock.today > position.expiry) {
-    const spot = clock.inSession ? liveSpot(position.symbol, clock) : null;
-    return spot === null
-      ? 0
-      : settle(spot, clock.now, "échéance dépassée : réglée à la valeur intrinsèque, au cours du jour");
+  // En cas de redémarrage, ne jamais valoriser au cours de la séance suivante.
+  if (clock.now >= sessionClose(position.expiry) + MARK_AFTER_CLOSE_MINUTES * 60_000) {
+    if (!dueForRetry(order.id, clock.now)) return 0;
+    const bars = await fetchDailyBars(position.symbol);
+    const close = bars?.find(b => new Date(b.t).toISOString().slice(0,10) === position.expiry)?.c;
+    if (!close || !Number.isFinite(close) || close <= 0) return 0;
+    return settle(close, sessionClose(position.expiry), "valeur intrinsèque à la clôture du jour d’échéance");
   }
   const ready = canFill({
     weekday: clock.weekday,
@@ -281,18 +281,11 @@ async function fillClose(
   if (!ready || !dueForRetry(order.id, clock.now)) return 0;
 
   const chain = await chainFor(position.symbol, clock.now, expiryEpoch(position.expiry));
-  if (!chain || !chainUsable(chain, clock, decidedAt)) return 0;
+  if (!chain || chain.expiry !== position.expiry || !chainUsable(chain, clock, decidedAt)) return 0;
   const leg = legsOf(chain, position.right).find((l) => l.contract === position.contract);
-  const fill = closeFill({ bid: leg?.bid ?? null, contracts: position.contracts });
-  if (!fill.ok) {
-    // Dernière demi-heure du jour d'échéance, toujours sans acheteur : valeur intrinsèque
-    const lastChance =
-      clock.today === position.expiry &&
-      clock.minute >= clock.closeMinute - PAPER_RULES.lastMinutes;
-    return lastChance
-      ? settle(chain.spot, chain.marketTimeMs!, "sans acheteur à l'échéance : réglée à la valeur intrinsèque")
-      : 0;
-  }
+  if (!leg || leg.strike !== position.strike || (leg.ask && leg.bid && leg.bid > leg.ask)) return 0;
+  const fill = closeFill({ bid: leg.bid, contracts: position.contracts });
+  if (!fill.ok) return 0;
   await prisma.paperFill.create({
     data: {
       portfolioId: portfolio.id,
@@ -336,18 +329,23 @@ async function markPortfolio(portfolio: PaperPortfolioRow, clock: Clock): Promis
   }
   // Pas de relevé un jour sans séance : il faut un cours du SPY daté du jour
   const spy = quoteCache.get("SPY");
-  if (!spy || nyDay(spy.ts) !== clock.today) return;
+  const closeAt = sessionClose(clock.today);
+  if (!spy || !Number.isFinite(spy.ts) || spy.ts > clock.now || spy.ts < closeAt - 5 * 60_000 ||
+      !(spy.last > 0) || nyDay(spy.ts) !== clock.today) return;
   if (!dueForRetry(`mark:${portfolio.id}`, clock.now)) return;
 
   const state = await loadState(portfolio);
   const valued: { contracts: number; bid: number | null }[] = [];
   for (const p of state.positions) {
+    if (p.expiry <= clock.today) return;
     const chain = await chainFor(p.symbol, clock.now, expiryEpoch(p.expiry));
-    if (!chain || typeof chain.marketTimeMs !== "number" || nyDay(chain.marketTimeMs) !== clock.today) {
+    if (!chain || chain.expiry !== p.expiry || !chain.marketTimeMs ||
+        chain.marketTimeMs < closeAt - 5 * 60_000 || chain.marketTimeMs > closeAt + 60_000) {
       return; // cotation du jour indisponible : on réessaiera
     }
     const leg = legsOf(chain, p.right).find((l) => l.contract === p.contract);
-    valued.push({ contracts: p.contracts, bid: leg?.bid ?? null });
+    if (!leg || leg.strike !== p.strike || (leg.bid && leg.ask && leg.bid > leg.ask)) return;
+    valued.push({ contracts: p.contracts, bid: leg.bid });
   }
   const value = equityCents(state.cashCents, valued);
   await prisma.paperMark.create({
@@ -395,13 +393,15 @@ async function tickPortfolio(portfolio: PaperPortfolioRow, clock: Clock): Promis
   let state = await loadState(portfolio);
 
   // 1. Sorties automatiques, en séance : un ordre de revente daté du constat
-  if (clock.inSession) {
+  if (clock.inSession || clock.minute >= clock.closeMinute) {
     const closing = new Set(state.pending.map((o) => o.closesFillId).filter(Boolean));
     let created = 0;
     for (const p of state.positions) {
       if (closing.has(p.fillId)) continue;
-      const origin = exitReason(p, {
-        spot: liveSpot(p.symbol, clock),
+      const expired = clock.now >= sessionClose(p.expiry);
+      if (!expired && !clock.inSession) continue;
+      const origin = expired ? "EXPIRY" : exitReason(p, {
+        spot: liveSpot(p.symbol, clock, p.openedAt.getTime()),
         today: clock.today,
         nowMinute: clock.minute,
         closeMinute: clock.closeMinute,

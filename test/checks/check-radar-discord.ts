@@ -33,3 +33,15 @@ assert.equal(step(13,2,385)?.outcome,"STOP");
 assert.equal(step(60,3)?.outcome,"TIME");
 assert.equal(step(85,3)?.outcome,"INCOMPLETE");
 assert.equal(radarStep(t,t+60000,0,0,"PUT",390,4,{time:t+60000,bid:2,spot:391})?.outcome,"STOP");
+
+const {matchesContract, currentChain} = await import("../../src/lib/options/quote-validity.ts");
+assert.ok(matchesContract("TSLA","2027-01-04","CALL",392.5,"TSLA270104C00392500"));
+assert.ok(!matchesContract("TSLA","2027-01-04","PUT",392.5,"TSLA270104C00392500"));
+assert.ok(!matchesContract("TSLA","2027-01-05","CALL",392.5,"TSLA270104C00392500"));
+assert.ok(!matchesContract("TSLA","2027-01-04","CALL",390,"TSLA270104C00392500"));
+assert.ok(currentChain(t-15*60000,t));
+assert.ok(!currentChain(t-26*60000,t));
+assert.ok(!currentChain(t+1,t));
+assert.equal(step(66,4,386,0,0,10),null);
+assert.equal(step(61,4,380)?.outcome,"TIME");
+assert.equal(radarStep(t,t+21*60000,0,0,"CALL",386,4,{time:t+6*60000,bid:2,spot:390},t+5*60000)?.outcome,"STOP");

@@ -148,8 +148,13 @@ try {
   assert.deepEqual([x[0].contract, x[0].contracts, Number(x[0].cashDelta)], ["NVDA270108C00150000", 3, -991.95]);
   assert.equal(Number((await db.paperPortfolio.findFirst({ where: { provider: "claude" } })).spyShares), 1.351351, "référence : 1 000 $ de SPY à 740");
 
+  // Un cours antérieur à l’achat ne peut pas déclencher une sortie.
+  quoteCache.set({symbol:"NVDA", last:161, ts:at("10:03"), delayed:true,source:"essai"});
+  await runPaperTick(at("10:12"));
+  assert.equal(await db.paperOrder.count({where:{action:"CLOSE"}}),0);
   // ── 11:00 : NVDA atteint l'objectif de Claude ; la revente attend sa cotation ──
-  await tick("11:00", { nvda: 160.2 });
+  quoteCache.set({symbol:"NVDA",last:160.2,ts:at("10:45"),delayed:true,source:"essai"});
+  await runPaperTick(at("11:00"));
   const exit = await db.paperOrder.findFirst({ where: { origin: "TARGET" } });
   assert.equal(exit.decidedAt.getTime(), at("11:00"));
   await tick("11:10", { chainTime: "11:09", nvda: 160.4 });
@@ -268,7 +273,7 @@ try {
   process.env.ALLOWED_EMAILS = "notices@example.invalid";
   process.env.APP_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   const {seal} = await import("../src/lib/crypto/index.ts");
-  const {notice} = await import("../src/lib/notify/follow.ts");
+  const {notice,drainNotices} = await import("../src/lib/notify/follow.ts");
   const {positionNotices} = await import("../src/lib/notify/position-job.ts");
   const hook = "https://discord.invalid/api/webhooks/1/test";
   await db.notificationChannel.create({data:{userId:"notices",type:"DISCORD",configEncrypted:seal(JSON.stringify({webhookUrl:hook}))}});
@@ -284,6 +289,7 @@ try {
     return Response.json({id:String(calls.length),channel_id:"12"});
   };
   const sampleCard = {title:"TSLA",description:"Contrat 1",color:1,footer:{text:"test"},timestamp:new Date().toISOString()};
+  await db.radarSubscription.create({data:{userId:"notices",discord:true,telegram:false}});
   const send = stage => notice("notices","radar:abc",stage,{...sampleCard,title:stage});
   await Promise.all([send("OPEN"),send("OPEN")]);
   await send("UP20");
@@ -302,7 +308,6 @@ try {
   await positionNotices(at("11:30"));
   assert.equal(calls.length,before);
   await db.notificationRoute.deleteMany({where:{userId:"notices"}});
-  await db.radarSubscription.create({data:{userId:"notices",discord:true,telegram:false}});
   const {watchRadar} = await import("../src/lib/radar/watch-job.ts");
   const expiry = "2027-01-08", contract = occ("NVDA",epoch(expiry),"C",150);
   await db.radarWatch.create({data:{signalId:"follow",symbol:"NVDA",contract,expiry,right:"CALL",
@@ -325,7 +330,62 @@ try {
     assert.match(calls.at(-2).card.title,/CLOSE/);
     assert.match(calls.at(-2).card.description,/-25,0 %/);
     assert.equal((await db.radarWatch.findUniqueOrThrow({where:{signalId:"follow"}})).outcome,"TIME");
+    // Stop observé sans acheteur, puis rebond du sous-jacent. Le stop reste acquis.
+    await db.radarWatch.create({data:{signalId:"stop",symbol:"NVDA",contract,expiry,right:"CALL",
+      strike:"150",ask:"2",invalid:"149",started:new Date(at("11:10"))}});
+    await notice("notices","radar:stop","OPEN",sampleCard);
+    market.spot.NVDA = 148;
+    market.quotes["NVDA|C|150"] = [null,1.3];
+    market.timeMs = at("11:12");
+    Date.now = () => at("11:27");
+    await watchRadar(Date.now());
+    const held = await db.radarWatch.findUniqueOrThrow({where:{signalId:"stop"}});
+    assert.equal(held.stopAt.getTime(),at("11:12"));
+    assert.equal(held.outcome,null);
+    market.spot.NVDA = 151;
+    market.quotes["NVDA|C|150"] = [1.50,1.55];
+    market.timeMs = at("11:14");
+    Date.now = () => at("11:29");
+    await watchRadar(Date.now());
+    assert.match(calls.at(-2).card.description,/Invalidation observée/);
+    assert.equal((await db.radarWatch.findUniqueOrThrow({where:{signalId:"stop"}})).outcome,"STOP");
   } finally { Date.now=clock; }
+  // Reprise après coupure entre mesure et publication. Un POST incertain reste sans doublon.
+  const sourceNotice = await db.discordNotice.findFirstOrThrow({where:{ref:"radar:follow",stage:"OPEN"}});
+  const ready = {userId:"notices",ref:"radar:recovery",stage:"OPEN",route:sourceNotice.route,card:sampleCard};
+  await db.discordNotice.create({data:{...ready,status:"READY"}});
+  await db.discordNotice.create({data:{...ready,ref:"radar:uncertain",status:"PENDING",retryAt:new Date(0)}});
+  const totalPosts = calls.length;
+  await Promise.all([drainNotices(),drainNotices()]);
+  assert.equal(calls.length,totalPosts+1);
+  assert.equal((await db.discordNotice.findFirstOrThrow({where:{ref:"radar:uncertain"}})).status,"UNKNOWN");
+  const discordFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("",{status:429,headers:{"retry-after":"70"}});
+  await notice("notices","radar:quota","OPEN",sampleCard);
+  const quota = await db.discordNotice.findFirstOrThrow({where:{ref:"radar:quota"}});
+  assert.equal(quota.status,"READY");
+  assert.ok(quota.retryAt.getTime()>Date.now()+60000);
+  globalThis.fetch = discordFetch;
+  await db.discordNotice.updateMany({where:{ref:"radar:quota"},data:{retryAt:new Date(0)}});
+  await drainNotices();
+  assert.equal(calls.length,totalPosts+2);
+  // Échéance manquée. Seule la clôture du jour exact est admissible.
+  const expOrder = await db.paperOrder.create({data:{portfolioId:life.id,decidedAt:new Date(at("09:00")),
+    action:"OPEN",origin:"AI",runDay:"2026-12-29",symbol:"NVDA",right:"CALL",
+    stopSpot:"140",targetSpot:"200",exitBy:"2026-12-29",contracts:1}});
+  const expired = await db.paperFill.create({data:{portfolioId:life.id,orderId:expOrder.id,outcome:"EXECUTED",
+    filledAt:new Date(at("11:00")),contract:"NVDA261229C00150000",expiry:"2026-12-29",strike:"150",
+    right:"CALL",contracts:1,price:"2",cashDelta:"-201"}});
+  globalThis.fetch = async target => {
+    assert.match(String(target),/chart\/NVDA/);
+    return Response.json({chart:{result:[{timestamp:[at("09:30")/1000,(at("09:30")+86400000)/1000],
+      indicators:{quote:[{close:[153,180]}]}}]}});
+  };
+  spot("NVDA",180,at("10:00")+86400000);
+  await runPaperTick(at("10:00")+86400000);
+  const settled = await db.paperFill.findUniqueOrThrow({where:{closesFillId:expired.id}});
+  assert.equal(Number(settled.price),3);
+  assert.equal(settled.quoteAt.getTime(),at("16:00"));
   // ── Le journal ne se réécrit pas ──
   await assert.rejects(db.paperFill.update({ where: { id: c[0].id }, data: { price: "0.01" } }), /ajout seul/);
   await assert.rejects(db.paperOrder.delete({ where: { id: exit.id } }), /ajout seul/);

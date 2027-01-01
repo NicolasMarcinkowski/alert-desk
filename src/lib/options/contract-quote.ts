@@ -3,6 +3,7 @@
  * par le radar et l'escalier. Primes différées de 15 minutes.
  */
 
+import { currentChain, matchesContract } from "./quote-validity";
 import { nyDay } from "@/lib/marketdata/ny-time";
 import { fetchOptionsChain } from "@/lib/marketdata/options-chain";
 import type { Leg } from "@/lib/paper/execution";
@@ -57,6 +58,7 @@ export async function ruleChain(
   expiry?: string
 ): Promise<RuleChain | null> {
   let chain: Chain;
+  let wanted = expiry;
   if (expiry) {
     chain = await chainOnce(symbol, Date.parse(`${expiry}T00:00:00Z`) / 1000);
   } else {
@@ -64,10 +66,10 @@ export async function ruleChain(
     if (!nearest) return null;
     const epoch = ideaExpiry(nearest.expirations ?? [], nyDay(now));
     if (epoch === null) return null;
-    const wanted = new Date(epoch * 1000).toISOString().slice(0, 10);
+    wanted = new Date(epoch * 1000).toISOString().slice(0, 10);
     chain = nearest.expiry === wanted ? nearest : await chainOnce(symbol, epoch);
   }
-  if (!chain) return null;
+  if (!chain || chain.expiry !== wanted || !(chain.spot > 0) || !currentChain(chain.marketTimeMs, now)) return null;
   return {
     spot: chain.spot,
     expiry: chain.expiry,
@@ -88,7 +90,12 @@ export async function quoteIdea(
 ): Promise<ContractIdea | null> {
   try {
     const chain = await ruleChain(symbol, direction, now);
-    return chain ? contractIdea({ direction, spot: chain.spot, expiry: chain.expiry, legs: chain.legs, now }) : null;
+    if (!chain) return null;
+    const idea = contractIdea({ direction, spot: chain.spot, expiry: chain.expiry, legs: chain.legs, now });
+    if (!idea || !matchesContract(symbol, idea.expiry, idea.right, idea.strike, idea.occ)) return null;
+    const leg = chain.legs.find(l => l.contract === idea.occ);
+    if (!leg?.bid || leg.bid > idea.ask) return null;
+    return idea;
   } catch {
     return null;
   }

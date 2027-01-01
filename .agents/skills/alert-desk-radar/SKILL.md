@@ -41,3 +41,5 @@ Après ingestion séparée via POST /api/admin/backfill-intraday, POST /api/admi
 ### Suivi des contrats Discord
 
 Pour une annonce avec contrat, vérifier radar_watches (identifiant du signal, contrat OCC, prime de départ, dernier bid, palier et fin du suivi) et discord_notices (une réservation par abonné et étape). Le suivi radar vérifie des cotations différées. Une alerte UPDATE à +20 %, +50 % ou +100 % est une observation brute. CLOSE correspond à une invalidation observée ou au délai d’une heure. Si la cotation manque, afficher le suivi incomplet sans prix de sortie inventé. Ne jamais agréger ces résultats avec les portefeuilles IA. Les contrats plus anciens que la mise en service ne sont pas reconstruits.
+
+Après une coupure, consulter les compteurs radarWatches, discordFollow et discordEditsPending dans la santé admin. Un stop_at sans bid reste acquis. Un bid au-delà de cinq minutes du constat est écarté. Une livraison UNKNOWN ne doit pas être rejouée automatiquement.

@@ -1460,6 +1460,7 @@ model StairEvent {
 
 /// Suivi exhaustif des idées, indépendant des décisions du portefeuille.
 model IdeaTracking {
+  optionEndedAt DateTime? @map("option_ended_at")
   targetProgress Decimal? @map("target_progress") @db.Decimal(12,6)
   ideaId String @id @map("idea_id")
   idea Idea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
@@ -1486,6 +1487,7 @@ model IdeaTracking {
 }
 
 model RadarWatch {
+  stopAt DateTime? @map("stop_at")
   signalId String @id @map("signal_id")
   symbol String
   contract String
@@ -1505,6 +1507,10 @@ model RadarWatch {
 }
 
 model DiscordNotice {
+  attempts Int @default(0)
+  retryAt DateTime? @map("retry_at")
+  editPending Boolean @default(false) @map("edit_pending")
+  @@index([status,retryAt])
   userId String @map("user_id")
   user User @relation(fields:[userId], references:[id], onDelete:Cascade)
   ref String

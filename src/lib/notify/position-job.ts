@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db/client";
-import { allowed, watchRadar } from "@/lib/radar/watch-job";
-import { money, notice, displayContract, change } from "./follow";
+import { watchRadar } from "@/lib/radar/watch-job";
+import { allowed, drainNotices, money, notice, displayContract, change } from "./follow";
 
 const reasons:Record<string,string> = {
   AI:"Décision IA", STOP:"Stop", STOPPED:"Stop", TARGET:"Objectif", DATE:"Date limite",
@@ -38,14 +38,14 @@ export async function positionNotices(now:number) {
     const open = f.closesFillId ? await prisma.paperFill.findUnique({where:{id:f.closesFillId}}) : f;
     if (!open?.contract || !open.price || !open.contracts) continue;
     await send("paper:"+open.id,"Gestion libre · "+f.portfolio.provider,open.contract,f.filledAt,
-      Number(open.price),open.contracts,f.closesFillId ? {reason:f.order.origin,price:f.price==null?null:Number(f.price),
+      Number(open.price),open.contracts,f.closesFillId ? {reason:f.note?.includes("intrinsèque")?"Règlement à l’échéance":f.order.origin,price:f.price==null?null:Number(f.price),
         net:Number(open.cashDelta)+Number(f.cashDelta)} : undefined);
   }
   const rows = await prisma.ideaTracking.findMany({where:{origin:"LIVE",buyAt:{not:null},
-    OR:[{buyAt:fresh},{sellAt:since},{exitAt:since,optionState:"NO_BID"}]},include:{idea:true}});
+    OR:[{buyAt:fresh},{sellAt:since},{optionEndedAt:since},{exitAt:since,optionState:"NO_BID"}]},include:{idea:true}});
   for (const r of rows) {
     if (!r.buyAt || !r.buyAsk || !r.contract) continue;
-    const exit = r.sellAt ?? (r.optionState==="NO_BID"?r.exitAt:null);
+    const exit = r.sellAt ?? r.optionEndedAt ?? (r.optionState==="NO_BID"?r.exitAt:null);
     if (!exit && r.optionState!=="OPEN") continue;
     await send("idea:"+r.ideaId,"Idée · "+r.idea.provider,r.contract,exit??r.buyAt,Number(r.buyAsk),1,
       exit?{reason:r.sellAt?r.state:r.optionState,price:r.sellBid==null?null:Number(r.sellBid),
@@ -60,5 +60,6 @@ export async function followPositions(now=Date.now()) {
   try {
     const results = await Promise.allSettled([watchRadar(now),positionNotices(now)]);
     if (results.some(r=>r.status==="rejected")) console.warn("[discord] suivi partiellement indisponible");
-  } finally { shared.__discordPositions=false; }
+    await drainNotices();
+  } catch { console.warn("[discord] file de suivi indisponible"); } finally { shared.__discordPositions=false; }
 }

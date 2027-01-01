@@ -32,6 +32,10 @@ export async function GET(request: Request) {
       ideaTracking: await prisma.ideaTracking.groupBy({
         by: ["version", "origin", "state", "optionState"], _count: true,
       }).catch(() => null),
+      discordEditsPending: await prisma.discordNotice.count({where:{editPending:true}}).catch(()=>null),
+      radarWatches: await prisma.radarWatch.groupBy({
+        by:["outcome"], _count:true, where:{started:{gte:new Date(Date.now()-86400000)}},
+      }).catch(()=>null),
       discordFollow: await prisma.discordNotice.groupBy({
         by:["stage","status"], _count:true, where:{createdAt:{gte:new Date(Date.now()-86400000)}},
       }).catch(()=>null),

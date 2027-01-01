@@ -1,3 +1,4 @@
+import { currentChain, matchesContract } from "@/lib/options/quote-validity";
 import { prisma } from "@/lib/db/client";
 import type { Idea, IdeaTracking, Prisma } from "@/generated/prisma";
 import { expiries, rankContracts } from "./contract";
@@ -40,10 +41,9 @@ async function optionStep(row: Row, now: number): Promise<Update> {
   const read = async (expiry: string) => {
     const chain = await chainOnce(idea.symbol, Date.parse(expiry) / 1000);
     const ts = chain?.marketTimeMs;
-    if (!chain || chain.expiry !== expiry || !ts || ts <= start || ts > now ||
-        now - ts > 25 * MINUTE || nyDay(ts) !== day || !(chain.spot > 0)) return null;
+    if (!chain || chain.expiry !== expiry || !currentChain(ts, now) || ts <= start || nyDay(ts) !== day || !(chain.spot > 0)) return null;
     const legs = (up ? chain.calls : chain.puts).map(l => ({
-      contract: l.standardContract || undefined, strike: l.strike,
+      contract: matchesContract(idea.symbol,expiry,idea.direction,l.strike,l.standardContract) ? l.standardContract : undefined, strike: l.strike,
       bid: l.bid ?? null, ask: l.ask ?? null,
     }));
     return { legs, ts, spot: chain.spot };
@@ -122,6 +122,7 @@ async function advance(row: Row, now: number) {
   }
   const data = await optionStep(row, now);
   if (data.optionState) {
+    if (row.optionState === "OPEN" && data.optionState !== "OPEN") data.optionEndedAt = new Date(now);
     await prisma.ideaTracking.updateMany({
       where: { ideaId: idea.id, version: row.version, optionState: row.optionState, state: row.state }, data,
     });
