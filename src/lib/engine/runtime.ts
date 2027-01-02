@@ -16,7 +16,7 @@ import { setBars, barsStale, pruneBars } from "@/lib/marketdata/bar-cache";
 import { getOptionsAnalysis } from "@/lib/marketdata/options-chain";
 import { formatOptionName } from "@/lib/utils/format";
 import { TAPE_SYMBOLS } from "@/lib/marketdata/tape";
-import { primingSessionDay } from "@/lib/ideas/calendar";
+import { inRegularSession, primingSessionDay } from "@/lib/ideas/calendar";
 import { runPlanUpkeep } from "@/lib/plans/upkeep";
 import { maybeRecalibratePlans } from "@/lib/plans/recalibrate";
 import { pollRealQuotes, syncWantedOptions } from "@/lib/plans/real-quotes-job";
@@ -59,6 +59,8 @@ interface EngineState {
   wsSymbols: string[];
   /** Symboles WS ayant réellement produit un tick Finnhub (sinon pollés) */
   wsAlive: Set<string>;
+  /** Dernier tick websocket reçu, par symbole (horloge du serveur) */
+  wsLastTick: Map<string, number>;
   pollRefs: SymbolRef[];
   wsUnsubscribe: (() => void) | null;
   refreshTimer: ReturnType<typeof setInterval> | null;
@@ -85,6 +87,7 @@ function state(): EngineState {
       subscriptions: [],
       wsSymbols: [],
       wsAlive: new Set(),
+      wsLastTick: new Map(),
       pollRefs: [],
       wsUnsubscribe: null,
       refreshTimer: null,
@@ -109,6 +112,7 @@ function onQuote(quote: Quote): void {
   // secours et n'est jamais figé.
   if (quote.source === "finnhub" && s.wsSymbols.includes(quote.symbol)) {
     s.wsAlive.add(quote.symbol);
+    if (quote.websocket) s.wsLastTick.set(quote.symbol, Date.now());
   }
   quoteCache.set(quote);
 }
@@ -342,6 +346,26 @@ async function refreshSubscriptions(): Promise<void> {
   }
 }
 
+/** Un titre US liquide traite plusieurs fois par minute : au-delà, le websocket est tenu pour muet. */
+const WS_SILENT_MS = 2 * 60_000;
+
+/**
+ * Symboles websocket muets EN SÉANCE (connexion ouverte mais plus aucun tick,
+ * reconnexion qui échoue) : ils repassent par le poll REST, sinon leurs cours
+ * restaient figés et leurs alertes muettes sans autre signe qu'un badge.
+ */
+function silentWsRefs(s: EngineState, now: number): SymbolRef[] {
+  if (!inRegularSession(now)) return [];
+  const polled = new Set(s.pollRefs.map((r) => r.symbol));
+  return s.subscriptions.filter(
+    (r) =>
+      s.wsAlive.has(r.symbol) &&
+      !polled.has(r.symbol) &&
+      now - (s.wsLastTick.get(r.symbol) ?? 0) > WS_SILENT_MS &&
+      getProvider(r) !== null
+  );
+}
+
 async function pollOnce(): Promise<void> {
   const s = state();
   // Anti-chevauchement : si le cycle précédent (derrière le rate limiter)
@@ -349,7 +373,7 @@ async function pollOnce(): Promise<void> {
   if (s.polling) return;
   s.polling = true;
   try {
-    for (const ref of s.pollRefs) {
+    for (const ref of [...s.pollRefs, ...silentWsRefs(s, Date.now())]) {
       const quote = await fetchQuote(ref);
       if (quote) onQuote(quote);
     }

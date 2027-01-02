@@ -18,10 +18,10 @@ export async function StairsList() {
   return (
     <section>
       <h2 className="mb-1 flex flex-wrap items-center gap-2 text-sm font-semibold">
-        Escaliers <FreshnessBadge kind="delayed" />
+        Escaliers {stairsEnabled() && <FreshnessBadge kind="live" />}
       </h2>
       <p className="mb-3 max-w-3xl text-sm text-ink-soft">
-        {`Un niveau connu d'avance (fourchette des 30 premières minutes, extrêmes de la veille) est suivi en direct sur ${STAIR_SYMBOLS.join(", ")} : en formation, déclenché, puis « tient » à +10 et +20 minutes, ou « échoué » dès qu'une minute finit du mauvais côté. Chaque escalier porte un contrat d'option et sa prime à chaque marche. À l'essai : rien ne prouve un avantage, ce ne sont pas des recommandations.`}
+        {`Un niveau connu d'avance (fourchette des 30 premières minutes, extrêmes de la veille) est suivi en direct sur ${STAIR_SYMBOLS.join(", ")} : en formation, déclenché, puis « tient » à +10 et +20 minutes, ou « échoué » dès qu'une minute finit du mauvais côté. Le cours du titre est suivi en direct ; le contrat d'option proposé et sa prime, relevée à chaque marche, viennent de Yahoo avec environ 15 minutes de retard. À l'essai : rien ne prouve un avantage, ce ne sont pas des recommandations.`}
       </p>
       {stairsEnabled() && (
         <p className="mb-3 font-mono text-xs text-ink-soft">

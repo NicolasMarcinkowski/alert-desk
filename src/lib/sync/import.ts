@@ -219,7 +219,9 @@ export async function importStatement(
   // de cette fenêtre jamais confirmée par l'Activity a été annulée par IBKR
   // (ligne « (Ca.) » ignorée au parsing) → on la retire, sinon round-trips et
   // P&L restent faussés à vie (invariant 3). Ne touche jamais MANUAL ni ACTIVITY.
-  if (source === "ACTIVITY" && statement.fromDate && statement.toDate) {
+  // Garde-fou : un relevé qui ne liste AUCUN trade (section absente ou requête mal réglée) ne
+  // prouve rien — purger sur sa foi effacerait tout l'intraday de la fenêtre, et les trades avec.
+  if (source === "ACTIVITY" && statement.fromDate && statement.toDate && statement.trades.length > 0) {
     await prisma.execution.deleteMany({
       where: {
         brokerAccountId: accountDbId,

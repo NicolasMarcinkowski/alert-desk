@@ -24,7 +24,7 @@
 import { prisma } from "@/lib/db/client";
 import { Prisma } from "@/generated/prisma";
 import { nextAvgCost } from "./avg-cost";
-import { inheritAnnotations } from "./annotations";
+import { inheritAnnotations, nearestHeir, ORPHAN_HEIR_WINDOW_MS } from "./annotations";
 import { segmentTrips } from "./trip-segments";
 
 const D = Prisma.Decimal;
@@ -267,6 +267,48 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
     },
     select: { id: true, ...legacy },
   });
+  // Trips annotés vidés sans qu'aucune de leurs exécutions ne passe ailleurs : un relevé Activity
+  // a remplacé les exécutions intraday de sa fenêtre par les siennes (autres identifiants). Ils
+  // lèguent au trip du même instrument et du même sens ouvert le plus près (trois jours au plus).
+  const stranded = await prisma.roundTrip.findMany({
+    where: {
+      brokerAccountId: accountDbId,
+      executions: { none: {} },
+      id: { notIn: [...heirs.keys()] },
+      OR: [
+        { strategy: { not: null } },
+        { notes: { not: null } },
+        { rating: { not: null } },
+        { tags: { isEmpty: false } },
+        { tradePlan: { isNot: null } },
+      ],
+    },
+    select: { id: true, instrumentId: true, openedAt: true, direction: true, ...legacy },
+  });
+  for (const donor of stranded) {
+    const around = await prisma.roundTrip.findMany({
+      where: {
+        brokerAccountId: accountDbId,
+        instrumentId: donor.instrumentId,
+        executions: { some: {} },
+        openedAt: {
+          gte: new Date(donor.openedAt.getTime() - ORPHAN_HEIR_WINDOW_MS),
+          lte: new Date(donor.openedAt.getTime() + ORPHAN_HEIR_WINDOW_MS),
+        },
+      },
+      select: { id: true, openedAt: true, direction: true },
+    });
+    const heirId = nearestHeir(
+      { openedAt: donor.openedAt.getTime(), direction: donor.direction },
+      around.map((t) => ({ id: t.id, openedAt: t.openedAt.getTime(), direction: t.direction }))
+    );
+    if (heirId) {
+      heirs.set(donor.id, heirId);
+      replaced.push(donor);
+    } else {
+      console.warn(`[round-trips] trip annoté ${donor.id} sans successeur : annotations perdues`);
+    }
+  }
   for (const donor of replaced) {
     const heirId = heirs.get(donor.id)!;
     const heir = await prisma.roundTrip.findUnique({

@@ -51,6 +51,14 @@ jobs:
           node infra/ai-runner/test_run.mjs
           node infra/ai-runner/test_specialists.mjs
           node test/check-healthcheck.mjs
+      # Lecteur des relevés IBKR et prix de revient : ces modules ont besoin des
+      # paquets installés (fast-xml-parser, client Prisma généré, sans base).
+      - name: Dépendances
+        run: yarn install --frozen-lockfile
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      - name: Relevés IBKR et prix de revient
+        run: node --experimental-transform-types --loader ./test/checks/alias-loader.mjs test/check-journal-core.ts
 
   # ─────────────────────────────────────────────────────────────
   # Build Job: Build and push Docker image to GHCR

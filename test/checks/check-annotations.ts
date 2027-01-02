@@ -1,5 +1,5 @@
 /* Contrôle du report des annotations du journal quand un trip en remplace un autre. */
-import { inheritAnnotations } from "../../src/lib/sync/annotations.ts";
+import { inheritAnnotations, nearestHeir } from "../../src/lib/sync/annotations.ts";
 
 let failures = 0;
 function check(label: string, got: unknown, want: unknown) {
@@ -43,6 +43,20 @@ check(
   inheritAnnotations({ ...donor, tags: [...eight, "i", "j"] }, { ...donor, tags: ["k"] }),
   null
 );
+
+// Trip vidé par un relevé Activity (exécutions remplacées sous d'autres identifiants)
+const DAY = 86_400_000;
+const t0 = Date.UTC(2026, 11, 14, 15);
+const around = [
+  { id: "loin", openedAt: t0 + 4 * DAY, direction: "LONG" },
+  { id: "inverse", openedAt: t0, direction: "SHORT" },
+  { id: "proche", openedAt: t0 + 60_000, direction: "LONG" },
+  { id: "moins-proche", openedAt: t0 - 2 * DAY, direction: "LONG" },
+];
+check("héritier : même sens, ouvert le plus près", nearestHeir({ openedAt: t0, direction: "LONG" }, around), "proche");
+check("héritier : jamais le sens inverse", nearestHeir({ openedAt: t0, direction: "SHORT" }, around.filter((c) => c.id !== "inverse")), null);
+check("héritier : au-delà de trois jours, personne", nearestHeir({ openedAt: t0, direction: "LONG" }, [around[0]]), null);
+check("héritier : égalité départagée de façon stable", nearestHeir({ openedAt: t0, direction: "LONG" }, [{ id: "b", openedAt: t0 + DAY, direction: "LONG" }, { id: "a", openedAt: t0 - DAY, direction: "LONG" }]), "a");
 
 if (failures) {
   console.error(`${failures} contrôle(s) en échec`);

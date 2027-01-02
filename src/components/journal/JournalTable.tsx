@@ -356,7 +356,7 @@ function DetailPanel({
           >
             {saving ? "Enregistrement…" : "Enregistrer"}
           </button>
-          {saved && <span className="text-xs text-gain">Enregistré ✓</span>}
+          {saved && <span className="text-xs text-accent">Enregistré ✓</span>}
           <span className="ml-auto text-[10px] text-ink-mute">
             Ces annotations survivent aux ré-imports du courtier
           </span>

@@ -61,7 +61,8 @@ function Diagnostics({data}: {data: Scores}) {
       <strong>{author(r.provider)} v{r.prompt} · suivi {r.version}</strong>
       {([["Titre",r.title],["Option",r.options]] as const).map(([label,s]) => s &&
         <p key={label}>{label} · {s.n} clôtures · Net {cash(s.balance)} · Espérance observée {cash(s.mean)}
-          {" · "}Profit factor {ratio(s.factor)} · Gain moyen / perte moyenne {ratio(s.payoff)}</p>)}
+          {" · "}Profit factor {ratio(s.factor)} · Gain moyen / perte moyenne {ratio(s.payoff)}
+          {s.n < 30 && <span className="text-warn"> · moins de 30 clôtures : chiffres instables, rien à conclure</span>}</p>)}
       <p>Pertes sur le titre · {r.lossesAtStop} au stop · {r.lossesAtTime} à la date limite</p>
       {r.misses > 0 && <p>Objectif manqué de peu dans {r.near} cas sur {r.misses} sorties sans cible mesurables.</p>}
       {r.paired > 0 && <p>Option perdante malgré un titre gagnant dans {r.divergence} cas sur {r.paired} comparables.</p>}

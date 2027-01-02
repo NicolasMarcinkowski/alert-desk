@@ -5,7 +5,7 @@
 export type Freshness = "live" | "delayed" | "eod" | "stale" | "estimated";
 
 const CONFIG: Record<Freshness, { label: string; className: string }> = {
-  live: { label: "LIVE", className: "text-gain border-gain/30 bg-gain/10" },
+  live: { label: "LIVE", className: "text-accent border-accent/30 bg-accent/10" },
   delayed: {
     label: "~15 MIN",
     className: "text-warn border-warn/30 bg-warn/10",
@@ -61,7 +61,7 @@ export function FreshnessBadge({ kind }: { kind: Freshness }) {
     >
       {kind === "live" && (
         <span
-          className="size-1 rounded-full bg-gain"
+          className="size-1 rounded-full bg-accent"
           style={{ animation: "pulse-dot 1.6s ease-in-out infinite" }}
         />
       )}

@@ -17,6 +17,8 @@ import { COMPLETE_SESSION_BAR_COUNTS, nyDay } from "./ny-time";
 export const INTRADAY_RETENTION_DAYS = 730;
 const STEP_MS = 5 * 60_000;
 const INSERT_CHUNK = 2000;
+/** Bougies terminées depuis moins de 15 min : encore susceptibles d'être corrigées par Yahoo. */
+const RECENT_MS = 15 * 60_000;
 
 export async function saveIntradayBars(
   symbol: string,
@@ -28,10 +30,36 @@ export async function saveIntradayBars(
   const valid = bars.filter(isStorableBar);
   if (!valid.length) return 0;
   const stamp = new Date(fetchedAt);
-  let stored = 0;
-  for (let i = 0; i < valid.length; i += INSERT_CHUNK) {
+  // Une bougie lue juste après sa fin peut encore changer chez Yahoo (volume, clôture) : celles
+  // terminées depuis moins de RECENT_MS sont réécrites à chaque lecture, les autres jamais.
+  const recent = valid.filter((b) => fetchedAt - (b.t + STEP_MS) < RECENT_MS);
+  // Compteur inchangé : seules les bougies NOUVELLES comptent (un second remplissage rend 0)
+  const known = recent.length
+    ? await prisma.intradayBar.count({
+        where: { symbol, interval, t: { in: recent.map((b) => new Date(b.t)) } },
+      })
+    : 0;
+  for (const b of recent) {
+    const values = {
+      open: String(b.o),
+      high: String(b.h),
+      low: String(b.l),
+      close: String(b.c),
+      volume: BigInt(Math.round(b.v)),
+      provider,
+      fetchedAt: stamp,
+    };
+    await prisma.intradayBar.upsert({
+      where: { symbol_interval_t: { symbol, interval, t: new Date(b.t) } },
+      create: { symbol, interval, t: new Date(b.t), ...values },
+      update: values,
+    });
+  }
+  const settled = valid.filter((b) => !recent.includes(b));
+  let stored = recent.length - known;
+  for (let i = 0; i < settled.length; i += INSERT_CHUNK) {
     const result = await prisma.intradayBar.createMany({
-      data: valid.slice(i, i + INSERT_CHUNK).map((b) => ({
+      data: settled.slice(i, i + INSERT_CHUNK).map((b) => ({
         symbol,
         interval,
         t: new Date(b.t),

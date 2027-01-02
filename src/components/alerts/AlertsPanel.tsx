@@ -85,7 +85,7 @@ const STATE_BADGE: Record<
   AlertRuleView["state"],
   { label: string; className: string }
 > = {
-  ARMED: { label: "Active", className: "text-gain border-gain/30 bg-gain/10" },
+  ARMED: { label: "Active", className: "text-accent border-accent/30 bg-accent/10" },
   TRIGGERED: {
     label: "Déclenchée",
     className: "text-accent border-accent/30 bg-accent/10",
@@ -602,7 +602,7 @@ export function AlertsPanel({
                     Object.entries(event.deliveries).map(([channel, r]) => (
                       <span
                         key={channel}
-                        className={r.ok ? "text-gain" : "text-loss"}
+                        className={r.ok ? "text-accent" : "text-warn"}
                         title={r.error}
                       >
                         {channel} {r.ok ? "✓" : "✗"}

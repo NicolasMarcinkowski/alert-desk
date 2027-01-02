@@ -16,6 +16,7 @@ import { prisma } from "@/lib/db/client";
 import { buildOccSymbol } from "@/lib/occ";
 import { reconcilePositions } from "@/lib/sync/reconcile";
 import { rebuildRoundTrips } from "@/lib/sync/round-trips";
+import { serialize } from "@/lib/sync/orchestrator";
 import { requestSubscriptionRefresh } from "@/lib/engine/runtime";
 import { fetchQuote } from "@/lib/marketdata/registry";
 
@@ -144,7 +145,11 @@ async function resolveInstrument(input: ManualOrderInput): Promise<string> {
   return created.id;
 }
 
-/** USD saisi sur un compte base EUR → tente USDEUR=X, sinon 1 (best effort). */
+/**
+ * USD saisi sur un compte base EUR → taux saisi, sinon USDEUR=X. Sans taux
+ * lisible, l'ordre est REFUSÉ : un taux de 1 enregistré en silence faussait
+ * pour toujours le P&L et les frais en devise de base (~8 % en USD/EUR).
+ */
 async function resolveFx(
   input: ManualOrderInput,
   baseCurrency: string
@@ -155,7 +160,10 @@ async function resolveFx(
     kind: "STK",
     symbol: `${input.currency}${baseCurrency}=X`,
   });
-  return quote?.last && quote.last > 0 ? quote.last : 1;
+  if (quote?.last && quote.last > 0) return quote.last;
+  throw new ManualOrderError(
+    `taux de change ${input.currency}→${baseCurrency} indisponible : réessaie dans un instant ou saisis le taux`
+  );
 }
 
 export async function addManualExecution(
@@ -206,8 +214,13 @@ export async function addManualExecution(
     },
   });
 
-  await reconcilePositions(account.id);
-  await rebuildRoundTrips(account.id);
+  // Même file que la synchronisation du compte : deux ordres envoyés coup sur coup (double clic,
+  // deux onglets) ne reconstruisent jamais les trades en même temps — sinon le report des
+  // annotations de l'un pouvait passer après la suppression des orphelins de l'autre.
+  await serialize(account.id, async () => {
+    await reconcilePositions(account.id);
+    await rebuildRoundTrips(account.id);
+  });
   requestSubscriptionRefresh();
 
   return { executionId: execution.id, accountId: account.id };
@@ -229,7 +242,9 @@ export async function deleteManualExecution(
   }
 
   await prisma.execution.delete({ where: { id: execution.id } });
-  await reconcilePositions(execution.brokerAccountId);
-  await rebuildRoundTrips(execution.brokerAccountId);
+  await serialize(execution.brokerAccountId, async () => {
+    await reconcilePositions(execution.brokerAccountId);
+    await rebuildRoundTrips(execution.brokerAccountId);
+  });
   requestSubscriptionRefresh();
 }

@@ -60,9 +60,9 @@ export function SyncButton({
       title={lastSync ? `Dernière sync ${lastSync}` : "Aucune sync pour l'instant"}
       className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
         state === "error"
-          ? "border-loss/50 text-loss"
+          ? "border-warn/50 text-warn"
           : state === "done"
-            ? "border-gain/50 text-gain"
+            ? "border-accent/50 text-accent"
             : "border-edge bg-surface hover:border-accent/50"
       } disabled:cursor-wait disabled:opacity-60`}
     >

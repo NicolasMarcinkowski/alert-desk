@@ -37,7 +37,7 @@ const chains =
   globalChains.__alertDeskSyncChains ?? new Map<string, Promise<unknown>>();
 globalChains.__alertDeskSyncChains = chains;
 
-function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = chains.get(key) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   chains.set(

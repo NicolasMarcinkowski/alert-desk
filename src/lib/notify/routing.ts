@@ -39,7 +39,7 @@ export const CATEGORIES = [
     key: "ideas",
     label: "Idées IA",
     private: false,
-    events: "Entrées des idées IA à l’essai et suivi Discord des achats et sorties simulés des idées et portefeuilles.",
+    events: "Entrées des idées IA à l’essai, suivi Discord des achats et sorties simulés des idées et portefeuilles, bilan du soir.",
   },
   {
     key: "opportunities",

@@ -45,3 +45,28 @@ export function inheritAnnotations(
     merged.tags.length === heir.tags.length;
   return unchanged ? null : merged;
 }
+
+/** Écart maximal d'ouverture entre un trip vidé et celui qui en reprend la place. */
+export const ORPHAN_HEIR_WINDOW_MS = 3 * 86_400_000;
+
+/**
+ * Héritier d'un trip annoté qui a perdu TOUTES ses exécutions sans qu'aucune ne
+ * passe à un autre trip — cas d'un relevé Activity qui remplace les exécutions
+ * intraday d'une fenêtre par les siennes, sous d'autres identifiants : le trip
+ * du même sens ouvert le plus près, à trois jours au plus. `null` sinon : les
+ * annotations ne sont jamais posées sur un trade sans rapport.
+ */
+export function nearestHeir(
+  donor: { openedAt: number; direction: string },
+  candidates: readonly { id: string; openedAt: number; direction: string }[],
+  windowMs = ORPHAN_HEIR_WINDOW_MS
+): string | null {
+  let best: { id: string; gap: number } | null = null;
+  for (const c of candidates) {
+    if (c.direction !== donor.direction) continue;
+    const gap = Math.abs(c.openedAt - donor.openedAt);
+    if (gap > windowMs) continue;
+    if (!best || gap < best.gap || (gap === best.gap && c.id < best.id)) best = { id: c.id, gap };
+  }
+  return best?.id ?? null;
+}

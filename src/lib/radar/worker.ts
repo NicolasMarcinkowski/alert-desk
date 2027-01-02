@@ -187,16 +187,20 @@ export async function scan(symbol: string) {
       });
   }
   const now = Date.now();
-  const best = selectSignals(
+  // Bougie terminée depuis moins de DEUX pas : un cycle en retard (budget Yahoo chargé, 20 titres)
+  // enregistre encore le signal, avec son heure de détection réelle, au lieu de le perdre sans
+  // trace. Chaque candidat est tenté dans l'ordre : l'identifiant titre-fin de bougie écarte celui
+  // déjà enregistré au cycle précédent sans masquer le nouveau.
+  const candidates = selectSignals(
     frames.map((f) => ({
       minutes: f.minutes,
       signals: f.last ? [f.last] : [],
     })),
-  ).find((s) => s.end <= now && now - s.end < step);
-  const signalCandle = best
-    ? frames.find((f) => f.minutes === best.minutes)?.candles.find((c) => c.end === best.end)
-    : undefined;
-  if (best)
+  ).filter((s) => s.end <= now && now - s.end < 2 * step);
+  for (const best of candidates) {
+    const signalCandle = frames
+      .find((f) => f.minutes === best.minutes)
+      ?.candles.find((c) => c.end === best.end);
     await record(
       symbol,
       {
@@ -208,6 +212,7 @@ export async function scan(symbol: string) {
       (spy) => radarContext(best, frames, lookup, spy),
       signalCandle ? (best.direction > 0 ? signalCandle.l : signalCandle.h) : null,
     );
+  }
 }
 
 const state = globalThis as typeof globalThis & {
