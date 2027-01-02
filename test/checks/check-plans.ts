@@ -136,6 +136,31 @@ check(
 check("clos après la déclaration : retenu", pickRoundTrip(T, [{ id: "a", openedAt: T - H, closedAt: T + 2 * H }]), "a");
 check("clos à l'instant de la déclaration : retenu", pickRoundTrip(T, [{ id: "a", openedAt: T - H, closedAt: T }]), "a");
 
+// Renforcement : position détenue depuis le 20 déc. (T0), un call de plus le 4 janv. —
+// aucun nouveau trade, T0 est retenu une fois la fenêtre passée
+const D = 24 * H;
+const T0 = { id: "t0", openedAt: T - 15 * D, closedAt: null };
+check("renforcement : sans heure, fenêtre seule", pickRoundTrip(T, [T0]), null);
+check("renforcement : fenêtre pas encore passée, on attend", pickRoundTrip(T, [T0], T + 23 * H), null);
+check("renforcement : fenêtre passée, T0 ouvert retenu", pickRoundTrip(T, [T0], T + 24 * H), "t0");
+check("renforcement : T0 clos après la déclaration, retenu", pickRoundTrip(T, [{ ...T0, closedAt: T + 6 * D }], T + 7 * D), "t0");
+check("renforcement : T0 clos avant la déclaration, jamais", pickRoundTrip(T, [{ ...T0, closedAt: T - H }], T + 7 * D), null);
+check(
+  "renforcement : un trade dans la fenêtre passe devant",
+  pickRoundTrip(T, [T0, { id: "t1", openedAt: T + 2 * H, closedAt: null }], T + 7 * D),
+  "t1"
+);
+check(
+  "renforcement : le plus récemment ouvert des trades détenus",
+  pickRoundTrip(T, [T0, { id: "t2", openedAt: T - 3 * D, closedAt: null }], T + 2 * D),
+  "t2"
+);
+check(
+  "ouvert après la fenêtre : jamais, même tard",
+  pickRoundTrip(T, [{ id: "a", openedAt: T + 25 * H, closedAt: null }], T + 30 * D),
+  null
+);
+
 if (failures) {
   console.error(`${failures} contrôle(s) en échec`);
   process.exit(1);

@@ -248,16 +248,26 @@ export function exitAlerts(plan: PlanDraft): ExitAlert[] {
  * déclaration n'est pas celui que l'on déclare détenir (aller-retour de la
  * veille sur le même contrat) : le retenir fermerait le plan et éteindrait
  * ses alertes avant même l'import du nouvel achat.
+ *
+ * Renforcement d'une position déjà détenue : l'achat ajouté ne crée pas de
+ * nouveau trade, celui de la position reste ouvert depuis bien avant la
+ * déclaration. Une fois la fenêtre passée sans trade plus proche (`now` ≥
+ * déclaration + fenêtre : le nouvel achat, s'il ouvrait son propre trade,
+ * serait importé), le trade ouvert avant la déclaration et encore ouvert à
+ * cet instant est retenu. Sans `now`, fenêtre seule.
  */
 export function pickRoundTrip(
   declaredAt: number,
-  candidates: { id: string; openedAt: number; closedAt?: number | null }[]
+  candidates: { id: string; openedAt: number; closedAt?: number | null }[],
+  now?: number
 ): string | null {
+  const held = now !== undefined && now >= declaredAt + MATCH_WINDOW_MS;
   let best: { id: string; gap: number } | null = null;
   for (const c of candidates) {
     if (c.closedAt != null && c.closedAt < declaredAt) continue;
     const gap = Math.abs(c.openedAt - declaredAt);
-    if (gap <= MATCH_WINDOW_MS && (!best || gap < best.gap)) best = { id: c.id, gap };
+    const eligible = gap <= MATCH_WINDOW_MS || (held && c.openedAt <= declaredAt);
+    if (eligible && (!best || gap < best.gap)) best = { id: c.id, gap };
   }
   return best?.id ?? null;
 }

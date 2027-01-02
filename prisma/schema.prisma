@@ -317,8 +317,15 @@ model TradePlan {
   stopSpot         Decimal?        @map("stop_spot") @db.Decimal(18, 6)
   exitBy           DateTime?       @map("exit_by") @db.Date
   exitByNotifiedAt DateTime?       @map("exit_by_notified_at")
+  /// Sorties sur la prime estimée, en % de la prime payée (null : aucune) —
+  /// gardées pour recréer les règles si le plan est rouvert
+  premiumTargetPct Decimal?        @map("premium_target_pct") @db.Decimal(12, 6)
+  premiumStopPct   Decimal?        @map("premium_stop_pct") @db.Decimal(12, 6)
   state            TradePlanState  @default(OPEN)
   closedAt         DateTime?       @map("closed_at")
+  /// Fermé par l'entretien parce que son trade rattaché s'est clos (jamais à
+  /// la main) : rouvert si ce trade se rouvre
+  closedWithTrip   Boolean         @default(false) @map("closed_with_trip")
   /// Ordre réel rattaché après import (null tant qu'il n'est pas arrivé)
   roundTripId      String?         @unique @map("round_trip_id")
 

@@ -329,6 +329,15 @@ export async function rebuildRoundTrips(accountDbId: string): Promise<void> {
       await prisma.tradePlan
         .update({ where: { id: donor.tradePlan.id }, data: { roundTripId: heirId } })
         .catch((e) => console.error(`[round-trips] report du plan ${donor.tradePlan!.id}:`, e));
+    } else if (donor.tradePlan) {
+      // L'héritier porte déjà un plan (un trade = un plan au plus) : celui du
+      // donneur est détaché à la suppression de l'orphelin. Ouvert, l'entretien
+      // le rattache à un autre trade libre du contrat, ou le ferme quand la
+      // position qu'il partage avec l'héritier se clôt (`plans/upkeep.ts`) ;
+      // clos, il ne sera plus rouvert avec ce trade.
+      console.warn(
+        `[round-trips] plan ${donor.tradePlan.id} détaché : le trade ${heirId} porte déjà un plan`
+      );
     }
   }
 

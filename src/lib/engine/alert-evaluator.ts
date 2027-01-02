@@ -530,8 +530,13 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
  * seulement (`level_cross`), donc évalués sur un cours de la séance seulement.
  * Sinon une transaction d'avant-ouverture consommerait l'alerte (règle MANUAL)
  * pour un franchissement que la mesure ne reconnaîtra jamais.
+ * Sorties des plans suivis (niveaux du sous-jacent et sorties sur prime) :
+ * règles MANUAL elles aussi, qu'un tick d'avant-ouverture consommerait ; et
+ * la prime estimée décroît avec l'heure réelle, sans nouveau cours, nuits et
+ * week-ends compris — elle ne vaut qu'en séance. Le rappel de date limite ne
+ * passe pas par ici (entretien des plans).
  */
-const SESSION_ONLY = new Set(["ideas", "setups"]);
+const SESSION_ONLY = new Set(["ideas", "setups", "plans"]);
 
 async function evaluateRule(rule: RuleRuntime, quote: Quote): Promise<void> {
   if (rule.expiresAtMs !== null && Date.now() >= rule.expiresAtMs) return;

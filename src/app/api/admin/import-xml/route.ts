@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db/client";
-import { processStatementXml } from "@/lib/sync/orchestrator";
+import { processStatementXml, serialize } from "@/lib/sync/orchestrator";
 import {
   badRequest,
   validateAuthToken,
@@ -37,12 +37,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await processStatementXml(
-      accountId,
-      "manual",
-      `manual-${Date.now()}`,
-      xml,
-      source
+    // Même file par compte que la synchro et la saisie manuelle : deux
+    // reconstructions concurrentes des positions et des round-trips d'un
+    // compte se marcheraient dessus.
+    const result = await serialize(account.id, () =>
+      processStatementXml(account.id, "manual", `manual-${Date.now()}`, xml, source)
     );
     return Response.json(result);
   } catch (e) {
