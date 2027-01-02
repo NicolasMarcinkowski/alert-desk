@@ -150,8 +150,12 @@ try {
     t: t - 1000 + (i + 1) * 300000, o: 100, h: 102, l: 99, c: 101, v: 500,
   }));
   await saveIntradayBars("NVDA", "5m", bars, "fixture");
-  const result = await resolvePendingOutcomes(t + 70 * 60000, { source: ["RADAR", "OPPORTUNITY"] });
-  assert.equal(result.resolved, 2);
+  // Les issues se mesurent sur des bougies définitives : 15 min après la fin de la bougie de sortie
+  // À +70 min, seule l'issue à 15 min a sa bougie de sortie définitive ; celle à 1 h attend +85 min
+  const early = await resolvePendingOutcomes(t + 70 * 60000, { source: ["RADAR", "OPPORTUNITY"] });
+  assert.equal(early.resolved, 1);
+  const result = await resolvePendingOutcomes(t + 85 * 60000, { source: ["RADAR", "OPPORTUNITY"] });
+  assert.equal(result.resolved, 1);
   const net = await db.signalOutcome.findMany({ where: { symbol: "NVDA" } });
   assert.ok(net.every((r) => Number(r.netReturnPct) === 0.9));
   const { readComparison } = await import("../src/lib/opportunities/study-query.ts");

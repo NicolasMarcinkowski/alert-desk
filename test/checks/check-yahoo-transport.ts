@@ -2,6 +2,9 @@
  * portillon à priorités (aucun appel réseau). */
 import {
   createPriorityGate,
+  yahooOutcome,
+  yahooSlot,
+  yahooStatus,
   yahooUserAgent,
 } from "../../src/lib/marketdata/yahoo-chart.ts";
 
@@ -52,6 +55,15 @@ await Promise.all(
   [1, 2, 3].map(() => spaced.acquire("quote").then(() => void stamps.push(Date.now() - t0)))
 );
 check("espacement respecté", stamps[1] - stamps[0] >= 75 && stamps[2] - stamps[1] >= 75, true);
+
+// --- Chaîne d'options : même budget, même disjoncteur que les bougies
+check("place accordée, disjoncteur fermé", await yahooSlot("daily"), true);
+yahooOutcome("ok");
+check("succès compté dans l'état commun", yahooStatus().ok, 1);
+yahooOutcome("rate_limited");
+const after429 = yahooStatus();
+check("un 429 de la chaîne ouvre le disjoncteur commun", [after429.rateLimited, after429.breakerOpen], [1, true]);
+check("disjoncteur ouvert : aucune place, pas de tir", await yahooSlot("quote"), false);
 
 if (failures) {
   console.error(`${failures} contrôle(s) en échec`);

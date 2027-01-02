@@ -182,16 +182,16 @@ function scheduleCheck(id: string, d: Detection, owner: string | null) {
     if (!updated.count) return;
     refresh(owner);
     // L'alerte personnelle a déjà ses propres canaux et part sans attendre l'IA.
-    if (!owner && result?.held && d.filterPassed) await notify(id, d, now);
+    if (!owner && result?.held && d.filterPassed) await notify(id, d, result, now);
   }
   const run = () => void check().catch(() => console.warn("[opportunités] contrôle indisponible"));
   setTimeout(run, Math.max(0, deadline - Date.now()));
 }
 
 // Telegram et Discord, chacun selon sa case : l'envoi ne dépend ni de l'IA ni du Radar.
-async function notify(id: string, d: Detection, confirmedAt: number) {
+// Le message porte le contrôle ÉCRIT en base : le refaire ici pouvait taire une cassure
+// enregistrée « tenue » (cours repassé sous le niveau, ou délai de grâce dépassé entre-temps).
+async function notify(id: string, d: Detection, result: NonNullable<ReturnType<typeof checkLevel>>, confirmedAt: number) {
   const subscribers = await breakoutSubscribers(allowed());
-  const result = checkLevel(d, detector.latest(d.symbol), Date.now());
-  if (!result?.held) return;
   await sendBreakout(id, subscribers, breakoutMessage(d, result), confirmedAt);
 }

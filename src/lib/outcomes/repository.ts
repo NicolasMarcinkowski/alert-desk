@@ -29,6 +29,15 @@ const DAILY_HORIZONS = new Set<string>(["1d", "5d", "20d"]);
 const SPY_CACHE_MAX_AGE_MS = 6 * 60 * 60_000;
 const INSERT_CHUNK = 1000;
 const UPDATE_CHUNK = 200;
+/**
+ * Une bougie 5 min reste réécrite 15 min après sa fin (`intraday-store.ts` : Yahoo la
+ * corrige). Les issues se mesurent donc « à l'heure » now − 15 min, sur les seules
+ * bougies définitives : avant le 3 janv. 2027, une issue à 15 min ou 1 h résolue juste
+ * après les scans du radar figeait la clôture provisoire de sa bougie de sortie. Même
+ * mesure, même règle d'entrée (pas de nouvelle `EXECUTION_VERSION`) : l'issue attend
+ * seulement que ses données soient définitives.
+ */
+const SETTLE_MS = 15 * 60_000;
 
 /** Référence de marché des issues (rendement sur le même intervalle). */
 export const BENCHMARK_SYMBOL = "SPY";
@@ -175,6 +184,8 @@ export async function resolvePendingOutcomes(
   summary.examined = pending.length;
   if (!pending.length) return summary;
 
+  const settled = now - SETTLE_MS;
+  const final = (bars: Bar[]) => bars.filter((b) => b.t + STEP_MS <= settled);
   const oldestAll = pending[0].detectedAt.getTime();
   const anyDaily = pending.some((r) => DAILY_HORIZONS.has(r.horizon));
 
@@ -187,7 +198,7 @@ export async function resolvePendingOutcomes(
       loadIntradayBars(BENCHMARK_SYMBOL, "5m", oldestAll - DAY_MS, now),
       anyDaily ? spyDailyBars() : Promise.resolve([] as Bar[]),
     ]);
-    benchmark = { intraday, daily: daily ?? [] };
+    benchmark = { intraday: final(intraday), daily: daily ?? [] };
   } catch (e) {
     summary.errors.push(
       `référence ${BENCHMARK_SYMBOL} indisponible (${e instanceof Error ? e.message : e})`
@@ -225,6 +236,7 @@ export async function resolvePendingOutcomes(
       daily = [];
     }
 
+    const settledIntraday = final(intraday);
     const updates: Prisma.PrismaPromise<unknown>[] = [];
     const counted: ("resolved" | "notTriggered" | "insufficient")[] = [];
     for (const row of rows) {
@@ -243,9 +255,9 @@ export async function resolvePendingOutcomes(
       const m = measureOutcome({
         signal,
         horizon: row.horizon as (typeof HORIZONS)[number],
-        intraday,
+        intraday: settledIntraday,
         daily,
-        now,
+        now: settled,
         benchmark,
       });
       if (m.status === "PENDING") {

@@ -81,7 +81,8 @@ export function createPriorityGate(
   let chain: Promise<void> = Promise.resolve();
   const spaced = (): Promise<void> => {
     chain = chain.then(async () => {
-      const wait = lastRelease + minGapMs - Date.now();
+      // Borné à l'écart voulu : une horloge revenue en arrière ne suspend pas les départs
+      const wait = Math.min(minGapMs, lastRelease + minGapMs - Date.now());
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       lastRelease = Date.now();
     });
@@ -174,6 +175,36 @@ export function yahooStatus(now = Date.now()): YahooStatus {
     breakerUntil: now < s.breakerUntil ? s.breakerUntil : null,
     pending: s.gate.pending(),
   };
+}
+
+/**
+ * Place dans le budget commun pour un AUTRE point d'entrée Yahoo (la chaîne
+ * d'options) : même identité, même IP, donc même budget et même disjoncteur.
+ * Faux si le disjoncteur est ouvert, avant ou après l'attente : ne pas tirer.
+ */
+export async function yahooSlot(priority: YahooPriority = "daily"): Promise<boolean> {
+  const s = state();
+  if (Date.now() < s.breakerUntil) return false;
+  await s.gate.acquire(priority);
+  return Date.now() >= s.breakerUntil;
+}
+
+/**
+ * Issue d'un appel fait hors de `fetchYahooChart` (chaîne d'options). Un 429
+ * ouvre le disjoncteur : Yahoo limite l'identité entière, on recule partout.
+ */
+export function yahooOutcome(outcome: "ok" | "rate_limited" | "failed"): void {
+  const s = state();
+  if (outcome === "ok") {
+    s.ok++;
+    s.lastOkAt = Date.now();
+  } else if (outcome === "rate_limited") {
+    s.rateLimited++;
+    s.last429At = Date.now();
+    s.breakerUntil = Date.now() + BREAKER_COOLDOWN_MS;
+  } else {
+    s.failed++;
+  }
 }
 
 export type ChartInterval = "1m" | "5m" | "15m" | "60m" | "1d";

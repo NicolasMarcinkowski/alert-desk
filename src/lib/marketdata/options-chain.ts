@@ -7,6 +7,9 @@
  * rafraîchi sur 401 (crumb périmé). Tout échec → `null` (analyse dormante,
  * jamais de donnée fausse). En environnement très throttlé, Yahoo peut refuser
  * (429) : c'est attendu, la couche appelante affiche « indisponible ».
+ * Chaque essai prend une place dans le budget Yahoo commun (`yahooSlot`) et un
+ * 429 ouvre le disjoncteur commun : cotations, bougies et chaîne partagent la
+ * même identité, une chaîne trop bavarde ne doit plus aveugler le reste.
  *
  * Données EOD : l'open interest n'est publié qu'en fin de séance.
  */
@@ -18,7 +21,7 @@ import {
   type OptionsChain,
 } from "@/lib/options/analysis";
 import { lastUsTradingDay } from "@/lib/options/iv-rank";
-import { yahooUserAgent } from "./yahoo-chart";
+import { yahooOutcome, yahooSlot, yahooUserAgent } from "./yahoo-chart";
 
 /**
  * Sources du cookie de session, dans l'ordre. `fc.yahoo.com` répond 404 mais
@@ -105,6 +108,7 @@ async function getSession(force = false): Promise<YahooSession | null> {
         }
       );
       if (!crumbRes.ok) {
+        if (crumbRes.status === 429) yahooOutcome("rate_limited");
         reason = `crumb HTTP ${crumbRes.status}`;
         continue;
       }
@@ -154,6 +158,7 @@ export async function fetchOptionsChain(
 ): Promise<OptionsChain | null> {
   const sym = symbol.trim().toUpperCase();
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (!(await yahooSlot("daily"))) return fail(`chaîne ${sym}: Yahoo en pause (disjoncteur)`);
     const session = await getSession(attempt > 0);
     if (!session) return null;
     let res: Response;
@@ -173,13 +178,22 @@ export async function fetchOptionsChain(
         }
       );
     } catch (e) {
+      yahooOutcome("failed");
       return fail(`chaîne ${sym}: ${e instanceof Error ? e.name : "erreur réseau"}`);
     }
     if (res.status === 401) {
       state().session = null; // crumb périmé → on refait le handshake
       continue;
     }
-    if (!res.ok) return fail(`chaîne ${sym}: HTTP ${res.status}`);
+    if (res.status === 429) {
+      yahooOutcome("rate_limited");
+      return fail(`chaîne ${sym}: HTTP 429`);
+    }
+    if (!res.ok) {
+      yahooOutcome("failed");
+      return fail(`chaîne ${sym}: HTTP ${res.status}`);
+    }
+    yahooOutcome("ok");
     const data = (await res.json().catch(() => null)) as {
       optionChain?: { result?: unknown[] };
     } | null;

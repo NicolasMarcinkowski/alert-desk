@@ -27,8 +27,9 @@ export class RateLimiter {
 
     const tick = () => {
       const now = Date.now();
+      // Un horodatage « dans le futur » (horloge revenue en arrière) ne bloque pas la file
       this.timestamps = this.timestamps.filter(
-        (t) => now - t < this.windowMs
+        (t) => now - t < this.windowMs && t <= now
       );
       while (
         this.queue.length > 0 &&
@@ -39,7 +40,7 @@ export class RateLimiter {
       }
       if (this.queue.length > 0) {
         const oldest = this.timestamps[0] ?? now;
-        setTimeout(tick, Math.max(50, oldest + this.windowMs - now));
+        setTimeout(tick, Math.min(this.windowMs, Math.max(50, oldest + this.windowMs - now)));
       } else {
         this.draining = false;
       }

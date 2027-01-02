@@ -65,9 +65,15 @@ async function record(
   } catch {
     console.warn("[radar] enregistrement labo impossible", id);
   }
-  const analysis = await explain(symbol, event);
-  if (analysis)
-    await prisma.radarSignal.update({ where: { id }, data: { analysis } });
+  // Résumé facultatif : son échec (budget en base, réseau) ne doit jamais empêcher la
+  // notification d'un signal déjà enregistré — l'identifiant bloquerait toute reprise.
+  try {
+    const analysis = await explain(symbol, event);
+    if (analysis)
+      await prisma.radarSignal.update({ where: { id }, data: { analysis } });
+  } catch {
+    console.warn("[radar] résumé indisponible", id);
+  }
   // Titre dont l'escalier parle en ce moment : c'est lui qui en parle sur Discord à ses
   // abonnés. Pour eux le radar se tait sur ce canal et ce titre, et continue
   // de détecter et de mesurer.
@@ -202,17 +208,22 @@ export async function scan(symbol: string) {
     const signalCandle = frames
       .find((f) => f.minutes === best.minutes)
       ?.candles.find((c) => c.end === best.end);
-    await record(
-      symbol,
-      {
-        ...best,
-        news: (news ?? []).filter(
-          (a) => a.time <= best.end && best.end - a.time <= 6 * 3600000,
-        ).map(({ headline, time, source, url }) => ({ headline, time, source, url })),
-      },
-      (spy) => radarContext(best, frames, lookup, spy),
-      signalCandle ? (best.direction > 0 ? signalCandle.l : signalCandle.h) : null,
-    );
+    // Un candidat en échec n'emporte pas les suivants du même scan
+    try {
+      await record(
+        symbol,
+        {
+          ...best,
+          news: (news ?? []).filter(
+            (a) => a.time <= best.end && best.end - a.time <= 6 * 3600000,
+          ).map(({ headline, time, source, url }) => ({ headline, time, source, url })),
+        },
+        (spy) => radarContext(best, frames, lookup, spy),
+        signalCandle ? (best.direction > 0 ? signalCandle.l : signalCandle.h) : null,
+      );
+    } catch {
+      console.warn("[radar] signal non traité", symbol, best.end);
+    }
   }
 }
 
