@@ -90,6 +90,8 @@ interface Stair {
   direction: 1 | -1;
   level: number;
   formed: boolean;
+  /** Instant de la mise en formation */
+  formedAt: number | null;
   triggeredAt: number | null;
   triggerPrice: number | null;
   checksDone: number;
@@ -177,6 +179,26 @@ export class StairMachine {
     );
   }
 
+  /**
+   * L'escalier parle-t-il de ce titre en ce moment : un escalier déclenché et
+   * encore suivi, ou mis en formation depuis moins de `formingMs`, avec un cours
+   * reçu depuis moins de `maxSilenceMs` ? Un niveau seulement armé, loin du
+   * cours, n'en fait pas partie, ni une formation restée sans franchissement.
+   */
+  engaged(symbol: string, now: number, maxSilenceMs: number, formingMs: number): boolean {
+    const tape = this.tapes.get(symbol);
+    return (
+      !!tape &&
+      tape.day === this.clock.day(now) &&
+      now - tape.lastTs <= maxSilenceMs &&
+      tape.stairs.some(
+        (s) =>
+          !s.done &&
+          (s.triggeredAt !== null || (s.formedAt !== null && now - s.formedAt <= formingMs))
+      )
+    );
+  }
+
   /** Mouvement typique sur 5 minutes : médiane des 20 fenêtres précédentes (les 5 dernières minutes exclues). */
   private typical(tape: Tape, minute: number): number | null {
     if (tape.typical.minute === minute) return tape.typical.value;
@@ -203,7 +225,7 @@ export class StairMachine {
 
   private add(tape: Tape, symbol: string, kind: LevelKind, direction: 1 | -1, level: number): void {
     if (this.has(tape, kind, direction) || this.blocked.has(stairId(tape.day, symbol, kind, direction))) return;
-    tape.stairs.push({ kind, direction, level, formed: false, triggeredAt: null, triggerPrice: null, checksDone: 0, done: false });
+    tape.stairs.push({ kind, direction, level, formed: false, formedAt: null, triggeredAt: null, triggerPrice: null, checksDone: 0, done: false });
   }
 
   private arm(tape: Tape, symbol: string, minute: number, price: number): void {
@@ -326,6 +348,7 @@ export class StairMachine {
           const approaching = earlier !== undefined && (price - earlier) * s.direction > 0;
           if (distance <= near && approaching) {
             s.formed = true;
+            s.formedAt = ts;
             events.push(this.event(symbol, tape, s, "FORMING", price, ts));
           }
         }

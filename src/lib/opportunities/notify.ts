@@ -113,7 +113,7 @@ export async function sendBreakout(
     select: { userId: true, symbol: true },
   });
   if (!row || row.userId !== null) return;
-  // Titre suivi par l'escalier : c'est lui qui en annonce les cassures sur
+  // Titre dont l'escalier parle en ce moment : c'est lui qui en annonce les cassures sur
   // Discord à ses abonnés (un message, réécrit). Telegram n'est pas concerné.
   const served = await stairAudience(row.symbol, Date.now()).catch(() => new Set<string>());
   const results = await Promise.allSettled(

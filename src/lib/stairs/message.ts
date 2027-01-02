@@ -82,3 +82,22 @@ export function stairMessage(v: StairView): string {
     .filter(Boolean)
     .join("\n");
 }
+
+/** Ce que l'abonné détient déjà sur le titre : position réelle ou plan suivi ouvert. */
+export interface Holding {
+  /** Libellé court, ex. « CALL 190 · 16/01 (plan suivi) » */
+  label: string;
+  /** Sens de l'exposition : +1 à la hausse, -1 à la baisse */
+  direction: 1 | -1;
+}
+
+/**
+ * Ligne ajoutée au message d'un abonné qui détient déjà quelque chose sur le
+ * titre (vide sinon). Un sens contraire à l'escalier est signalé en tête.
+ */
+export function holdingsLine(symbol: string, direction: 1 | -1, holdings: readonly Holding[]): string {
+  if (!holdings.length) return "";
+  const against = holdings.some((h) => h.direction !== direction);
+  const list = holdings.map((h) => h.label).join(", ");
+  return `${against ? "⚠️ Sens contraire à ce que tu détiens" : "Déjà ouvert"} sur ${symbol} : ${list}`;
+}

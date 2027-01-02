@@ -68,7 +68,7 @@ async function record(
   const analysis = await explain(symbol, event);
   if (analysis)
     await prisma.radarSignal.update({ where: { id }, data: { analysis } });
-  // Titre suivi par l'escalier : c'est lui qui en parle sur Discord à ses
+  // Titre dont l'escalier parle en ce moment : c'est lui qui en parle sur Discord à ses
   // abonnés. Pour eux le radar se tait sur ce canal et ce titre, et continue
   // de détecter et de mesurer.
   const served = await stairAudience(symbol, Date.now()).catch(() => new Set<string>());
@@ -190,11 +190,12 @@ export async function scan(symbol: string) {
   // Bougie terminée depuis moins de DEUX pas : un cycle en retard (budget Yahoo chargé, 20 titres)
   // enregistre encore le signal, avec son heure de détection réelle, au lieu de le perdre sans
   // trace. Chaque candidat est tenté dans l'ordre : l'identifiant titre-fin de bougie écarte celui
-  // déjà enregistré au cycle précédent sans masquer le nouveau.
+  // déjà enregistré au cycle précédent sans masquer le nouveau. Tous les signaux de la fenêtre sont
+  // candidats, pas seulement celui de la dernière bougie : un scan en retard ne saute plus celle d'avant.
   const candidates = selectSignals(
     frames.map((f) => ({
       minutes: f.minutes,
-      signals: f.last ? [f.last] : [],
+      signals: f.signals,
     })),
   ).filter((s) => s.end <= now && now - s.end < 2 * step);
   for (const best of candidates) {
@@ -243,12 +244,15 @@ export function startRadar() {
         },
         select: { symbol: true, updated: true },
       });
+      // En séance, un titre est dû s'il n'a pas encore été scanné depuis le début de ce pas de
+      // 5 min : un scan fini tard dans le cycle précédent (plus de 60 s après son début) ne le
+      // fait plus sauter au cycle suivant, ce qui perdait une bougie sans trace.
+      const stepStart = now - (now % step);
       const due = symbols.filter((s) => {
         const prior = recent.find((r) => r.symbol === s);
-        return (
-          !prior ||
-          now - prior.updated.getTime() >= (during ? 240000 : 6 * 3600000)
-        );
+        if (!prior) return true;
+        const at = prior.updated.getTime();
+        return during ? at < stepStart : now - at >= 6 * 3600000;
       });
       for (let i = 0; i < due.length; i += 3) {
         await Promise.all(

@@ -24,7 +24,8 @@ const test = new pg.Client({ connectionString: url.toString() });
 let db;
 
 // Horloge de l'essai : mardi 29 déc. 2026, heure de New York
-const at = (hms) => Date.parse(`2026-12-29T${hms}-05:00`);
+let DAY = "2026-12-29";
+const at = (hms) => Date.parse(`${DAY}T${hms}-05:00`);
 let now = at("09:29:00");
 const realNow = Date.now;
 Date.now = () => now;
@@ -122,7 +123,7 @@ try {
   await tick("09:29:00", 100);
   assert.deepEqual([...(await stairAudience("QQQ", now))], [], "avant le premier cours de séance, rien n'est armé : le radar garde la parole");
   await tick("09:30:00", 101);
-  assert.deepEqual([...(await stairAudience("QQQ", now))].sort(), ["owner", "radar"], "dès l'ouverture, les extrêmes de la veille (lus avant) sont suivis");
+  assert.deepEqual([...(await stairAudience("QQQ", now))], [], "extrêmes de la veille armés mais loin du cours : le radar garde la parole");
 
   // ── Ouverture : fourchette 100–101, une transaction par minute ──
   for (let m = 0; m < 30; m++) {
@@ -242,6 +243,34 @@ try {
   // ── Titre hors de la liste suivie : ignoré ──
   await tick("10:50:00", 50, "XOM");
   assert.equal(await db.stairEvent.count({ where: { symbol: "XOM" } }), 0);
+
+  // ── Lendemain : un même mouvement passe le plus haut de l'ouverture (100) puis celui de la veille (101) ──
+  // L'abonné principal détient un plan PUT sur SPY : son message le dit, en sens contraire.
+  await db.tradePlan.create({ data: { userId: "owner", origin: "MANUAL", symbol: "SPY", strike: "98", expiry: new Date("2027-01-16"), putCall: "PUT", occSymbol: "SPY   270116P00098000", quantity: "1", entryPremium: "1.2" } });
+  delete globalThis.__alertDeskStairs;
+  DAY = "2026-12-30";
+  const spyPosts = (user) => of(user).filter((d) => d.kind === "post" && /^\S+ · SPY · Option CALL/.test(d.text));
+  await tick("09:29:00", 99.8, "SPY");
+  for (let m = 0; m < 30; m++) {
+    await tick(`09:${String(30 + m).padStart(2, "0")}:00`, Math.floor(m / 5) % 2 === 0 ? 99.5 : 100, "SPY");
+  }
+  const ramp = [
+    ["10:00:00", 99.7], ["10:01:00", 99.75], ["10:02:00", 99.8], ["10:03:00", 99.85], ["10:04:00", 99.9],
+    ["10:04:58", 99.95], ["10:05:00", 100.05],
+    ["10:06:00", 100.2], ["10:07:00", 100.35], ["10:08:00", 100.5], ["10:09:00", 100.65], ["10:10:00", 100.8],
+    ["10:11:00", 100.9], ["10:11:58", 100.98], ["10:12:00", 101.05],
+  ];
+  for (const [hms, price] of ramp) await tick(hms, price, "SPY");
+  const spy = await db.stairEvent.findMany({ where: { symbol: "SPY", direction: 1 }, orderBy: { kind: "asc" } });
+  assert.deepEqual(spy.map((e) => [e.kind, e.direction, e.stage]), [["OPENING", 1, "TRIGGERED"], ["PREVIOUS_DAY", 1, "TRIGGERED"]], "les deux escaliers sont suivis et mesurés");
+  assert.deepEqual(Object.keys(spy[0].messages).sort(), ["owner", "radar"]);
+  assert.deepEqual(spy[1].messages, {}, "le second, même sens, pendant que le premier est suivi : aucun nouveau message");
+  assert.equal(spyPosts("owner").length, 1, "un seul message pour ce mouvement");
+  assert.ok((await db.signalOutcome.count({ where: { signalId: spy[1].id } })) > 0, "le second reste inscrit au labo");
+  const spyText = of("owner").filter((d) => /^\S+ · SPY · Option CALL/.test(d.text)).at(-1).text;
+  assert.match(spyText, /\n⚠️ Sens contraire à ce que tu détiens sur SPY : PUT 98 · 16\/01 \(plan suivi\)$/);
+  assert.ok(!of("radar").some((d) => d.text.includes("Sens contraire")), "la ligne ne concerne que celui qui détient");
+  assert.deepEqual([...(await stairAudience("SPY", now))].sort(), ["owner", "radar"], "escalier déclenché : le radar se tait sur SPY");
 
   const posts = of("owner").filter((d) => d.kind === "post").length;
   console.log(`OK · abonné principal : ${posts} messages créés, ${of("owner").filter((d) => d.kind === "edit").length} réécritures · formation, franchissement, échec avant le contrôle, reprises Discord, écriture réparée, redémarrage, silence du radar par titre, labo`);

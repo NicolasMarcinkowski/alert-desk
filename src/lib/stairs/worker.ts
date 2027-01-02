@@ -35,7 +35,7 @@ import {
   type Stage,
   type StairEvent,
 } from "./machine";
-import { stairMessage, type StairView } from "./message";
+import { holdingsLine, stairMessage, type Holding, type StairView } from "./message";
 
 /**
  * Actif par défaut en production seulement (comme le radar) ;
@@ -62,6 +62,8 @@ const QUOTE_WAIT_MS = 4_000;
 const MAX_REDELIVERIES = 20;
 /** Sans cours en direct depuis ce délai, un titre n'est plus tenu pour suivi */
 const SILENT_AFTER_MS = 5 * 60_000;
+/** Une formation restée sans franchissement cesse de faire taire le radar après ce délai */
+const FORMING_HOLDS_MS = 30 * 60_000;
 
 interface CheckRow {
   rank: number;
@@ -321,14 +323,19 @@ async function sentCounts(day: string): Promise<Map<string, number>> {
 }
 
 /**
- * Abonnés à qui l'escalier peut encore parler de CE titre : pour eux seulement,
+ * Abonnés à qui l'escalier parle de CE titre en ce moment : pour eux seulement,
  * le radar et les Opportunités se taisent sur Discord pour ce titre (Telegram
  * n'est jamais concerné). Vide si l'escalier est coupé, s'il ne suit pas le
- * titre, s'il n'y a plus rien à annoncer dessus aujourd'hui ou plus de cours
- * depuis 5 minutes ; un abonné arrivé au plafond de messages n'en fait plus partie.
+ * titre, si aucun de ses escaliers n'est déclenché ou en formation depuis moins
+ * de 30 minutes, ou sans cours depuis 5 minutes. Un niveau seulement armé, loin
+ * du cours, ne fait plus taire le radar : sinon les 8 titres de l'escalier
+ * restaient muets presque toute la séance. Un abonné arrivé au plafond de
+ * messages n'en fait plus partie.
  */
 export async function stairAudience(symbol: string, now: number): Promise<Set<string>> {
-  if (!stairsEnabled() || !memory().machine.live(symbol, now, SILENT_AFTER_MS)) return new Set();
+  if (!stairsEnabled() || !memory().machine.engaged(symbol, now, SILENT_AFTER_MS, FORMING_HOLDS_MS)) {
+    return new Set();
+  }
   const [targets, counts] = await Promise.all([stairTargets(), sentCounts(nyDay(now))]);
   return new Set([...targets.keys()].filter((id) => (counts.get(id) ?? 0) < MAX_NEW_MESSAGES_PER_DAY));
 }
@@ -367,6 +374,81 @@ async function patiently<T extends SendResult>(send: () => Promise<T>, idempoten
   return result;
 }
 
+const shortDate = (d: Date) => d.toISOString().slice(8, 10) + "/" + d.toISOString().slice(5, 7);
+
+/**
+ * Ce que chaque abonné détient déjà sur le titre : positions réelles (titre ou
+ * options dessus) et plans suivis ouverts. Une lecture impossible n'empêche
+ * jamais l'envoi : le message part sans cette ligne.
+ */
+async function holdings(userIds: readonly string[], symbol: string): Promise<Map<string, Holding[]>> {
+  const out = new Map<string, Holding[]>();
+  if (!userIds.length) return out;
+  const add = (userId: string, h: Holding) => out.set(userId, [...(out.get(userId) ?? []), h]);
+  try {
+    const [positions, plans] = await Promise.all([
+      prisma.position.findMany({
+        where: {
+          quantity: { not: 0 },
+          account: { userId: { in: [...userIds] } },
+          instrument: { OR: [{ symbol, underlyingSymbol: null }, { underlyingSymbol: symbol }] },
+        },
+        select: {
+          quantity: true,
+          account: { select: { userId: true } },
+          instrument: { select: { putCall: true, strike: true, expiry: true, occSymbol: true } },
+        },
+      }),
+      prisma.tradePlan.findMany({
+        where: { userId: { in: [...userIds] }, symbol, state: "OPEN" },
+        select: { userId: true, putCall: true, strike: true, expiry: true, occSymbol: true },
+      }),
+    ]);
+    const planned = new Set(plans.map((p) => `${p.userId}:${p.occSymbol}`));
+    for (const p of plans) {
+      add(p.userId, {
+        label: `${p.putCall} ${Number(p.strike)} · ${shortDate(p.expiry)} (plan suivi)`,
+        direction: p.putCall === "PUT" ? -1 : 1,
+      });
+    }
+    for (const p of positions) {
+      const qty = Number(p.quantity);
+      const { putCall, strike, expiry, occSymbol } = p.instrument;
+      const userId = p.account.userId;
+      // Déjà dit par son plan suivi
+      if (occSymbol && planned.has(`${userId}:${occSymbol}`)) continue;
+      const side = qty > 0 ? 1 : -1;
+      add(userId, putCall
+        ? {
+            label: `${qty > 0 ? "" : "vente "}${putCall} ${Number(strike)}${expiry ? ` · ${shortDate(expiry)}` : ""} ×${Math.abs(qty)}`,
+            direction: (putCall === "PUT" ? -side : side) as 1 | -1,
+          }
+        : { label: `${qty > 0 ? "" : "vente à découvert, "}${Math.abs(qty)} titres`, direction: side as 1 | -1 });
+    }
+  } catch {
+    console.warn("[escalier] positions ouvertes illisibles", symbol);
+  }
+  return out;
+}
+
+/**
+ * Abonnés à qui un AUTRE escalier du même titre et du même sens, encore en
+ * cours, a déjà été annoncé : un même mouvement qui passe le plus haut de
+ * l'ouverture puis celui de la veille ne fait pas deux messages. Le second est
+ * suivi et mesuré comme les autres, sans message.
+ */
+async function alreadyTold(row: Row): Promise<Set<string>> {
+  const siblings = await prisma.stairEvent.findMany({
+    where: { day: row.day, symbol: row.symbol, direction: row.direction, id: { not: row.id } },
+  });
+  const told = new Set<string>();
+  for (const sibling of siblings) {
+    if (isFinal(sibling)) continue;
+    for (const userId of Object.keys(sibling.messages as Record<string, string>)) told.add(userId);
+  }
+  return told;
+}
+
 /**
  * Crée ou réécrit le message de l'escalier chez chaque abonné. Un message n'est
  * CRÉÉ qu'à l'annonce (en formation, déclenché), pour remplacer celui qui a
@@ -375,14 +457,18 @@ async function patiently<T extends SendResult>(send: () => Promise<T>, idempoten
  */
 async function deliver(row: Row): Promise<{ row: Row; complete: boolean }> {
   const m = memory();
-  const text = stairMessage(viewOf(row));
+  const view = viewOf(row);
+  const base = stairMessage(view);
   const targets = await stairTargets();
+  const held = await holdings([...targets.keys()], row.symbol);
   const messages = { ...(row.messages as Record<string, string>) };
   const announcing = row.stage === "FORMING" || row.stage === "TRIGGERED";
   let counts: Map<string, number> | null = null;
+  let told: Set<string> | null = null;
   let changed = false;
   let complete = true;
   for (const [userId, webhook] of targets) {
+    const text = [base, holdingsLine(row.symbol, view.direction, held.get(userId) ?? [])].filter(Boolean).join("\n");
     const known = messages[userId];
     if (known) {
       const edited = await patiently(() => editDiscordMessage(webhook, known, text), true);
@@ -396,6 +482,8 @@ async function deliver(row: Row): Promise<{ row: Row; complete: boolean }> {
       changed = true;
     } else if (!m.owed.get(row.id)?.has(userId)) {
       if (!announcing) continue;
+      told ??= await alreadyTold(row);
+      if (told.has(userId)) continue;
       counts ??= await sentCounts(row.day);
       if ((counts.get(userId) ?? 0) >= MAX_NEW_MESSAGES_PER_DAY) continue;
     }

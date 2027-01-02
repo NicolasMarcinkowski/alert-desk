@@ -2,6 +2,7 @@
  * direct, échec dès qu'une minute finit du mauvais côté, constats à échéances
  * fixes sur un cours récent, arrêt « sans suite ». Séances fabriquées à la main. */
 import { previousSession, stairId, StairMachine, type StairEvent } from "../../src/lib/stairs/machine.ts";
+import { holdingsLine } from "../../src/lib/stairs/message.ts";
 
 let failures = 0;
 function check(label: string, got: unknown, want: unknown) {
@@ -278,6 +279,40 @@ function triggered(): StairMachine {
   check("chaque suite les porte aussi : une écriture perdue se répare", [held.stage, held.triggeredAt, held.triggerPrice], ["HELD", at(10, 4), 101.05]);
   check("un titre ne déclenche pas l'autre", brief(m.observe({ symbol: "BBB", price: 100.5, ts: at(10, 4) })), []);
 }
+
+// ── L'escalier ne fait taire le radar que lorsqu'il parle du titre ──
+{
+  const FIVE = 5 * 60_000;
+  const HALF = 30 * 60_000;
+  const m = new StairMachine(clock);
+  opening(m);
+  tick(m, 100.2, 10, 0);
+  check("10:00, niveaux armés mais loin du cours : le radar garde la parole", m.engaged("TEST", at(10, 0, 30), FIVE, HALF), false);
+  check("…alors que l'escalier reste « à suivre »", m.live("TEST", at(10, 0, 30), FIVE), true);
+  tick(m, 100.5, 10, 1);
+  tick(m, 100.7, 10, 2);
+  check("en formation : l'escalier parle du titre", m.engaged("TEST", at(10, 2, 30), FIVE, HALF), true);
+  // Le cours recule sans franchir, un cours par minute jusqu'à 10:40
+  for (let k = 3; k <= 40; k++) tick(m, 100.5, 10, k);
+  check("formation restée sans franchissement depuis plus de 30 min : plus engagé", m.engaged("TEST", at(10, 40), FIVE, HALF), false);
+  tick(m, 100.95, 10, 40, 58);
+  tick(m, 101.05, 10, 41);
+  check("déclenché et suivi : engagé", m.engaged("TEST", at(10, 41, 30), FIVE, HALF), true);
+  check("sans cours depuis 6 minutes : plus engagé", m.engaged("TEST", at(10, 47, 1), FIVE, HALF), false);
+}
+
+// ── Ce que l'abonné détient déjà sur le titre ──
+check("rien de détenu : aucune ligne", holdingsLine("NVDA", 1, []), "");
+check(
+  "même sens : simple rappel",
+  holdingsLine("NVDA", 1, [{ label: "CALL 190 · 16/01 (plan suivi)", direction: 1 }]),
+  "Déjà ouvert sur NVDA : CALL 190 · 16/01 (plan suivi)"
+);
+check(
+  "sens contraire : signalé en tête",
+  holdingsLine("NVDA", -1, [{ label: "CALL 190 · 16/01 (plan suivi)", direction: 1 }, { label: "100 titres", direction: 1 }]),
+  "⚠️ Sens contraire à ce que tu détiens sur NVDA : CALL 190 · 16/01 (plan suivi), 100 titres"
+);
 
 if (failures > 0) {
   console.error(`\n${failures} contrôle(s) en échec`);
