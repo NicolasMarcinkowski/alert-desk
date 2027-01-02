@@ -443,24 +443,31 @@ export function citableIds(d: Dossier): string[] {
 }
 
 /**
- * Valeurs chiffrées que la réponse a le droit de reprendre : celles des blocs
- * du dossier (signal, marché, niveaux, options) et l'heure de l'horizon. Les
- * heures des bougies, l'âge des actualités et les volumes n'en font pas
- * partie : ce sont les petits nombres qu'une phrase inventée réutiliserait.
+ * Ce que la réponse a le droit de reprendre tel quel : les valeurs chiffrées
+ * des blocs du dossier (signal, marché, niveaux, bougies, options, nombres des
+ * titres de presse), les échelles écrites dans le texte (100, 30 min, 72 h,
+ * 45 jours, 1 h = 60 min, le nombre de bougies montrées), et les heures et
+ * dates du dossier, reconnues comme des jetons entiers (« 10:05 »,
+ * « 2027-01-27 ») pour ne pas être lues comme des nombres.
  */
-export function knownNumbers(d: Dossier): { values: number[]; percents: number[] } {
+export function knownNumbers(d: Dossier): { values: number[]; percents: number[]; tokens: string[] } {
+  const num = (value: string) => Number(value.replace(",", "."));
   const of = (value: string | null | undefined) => (value == null ? [] : [Math.abs(Number(value))]);
-  const inNames = d.signal.figures.flatMap((name) =>
-    (name.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => Number(n.replace(",", ".")))
-  );
+  const inText = (text: string) => (text.match(/\d+(?:[.,]\d+)?/g) ?? []).map(num);
   const o = d.options;
   // La volatilité implicite est montrée en pourcentage à une décimale
   const percents = [...of(d.levels.changePct), ...(o?.atmIv ? [Number((Number(o.atmIv) * 100).toFixed(1))] : [])];
+  const titles = d.news.items.map((n) => n.title);
   const values = [
-    1,
+    ...Array.from({ length: Math.max(d.bars.length, 3) }, (_, i) => i + 1),
+    100,
+    30,
+    45,
+    60,
+    72,
     d.signal.minutes,
     d.signal.score,
-    ...inNames,
+    ...d.signal.figures.flatMap(inText),
     ...of(d.signal.volume),
     ...of(d.signal.pressure),
     ...of(d.signal.price),
@@ -468,6 +475,8 @@ export function knownNumbers(d: Dossier): { values: number[]; percents: number[]
     ...of(d.market.relative30mPct),
     ...d.market.agreeingMinutes,
     ...Object.values(d.levels).flatMap(of),
+    ...d.bars.flatMap((b) => [b.o, b.h, b.l, b.c].flatMap(of)),
+    ...titles.flatMap(inText),
     ...of(o?.putCallOi),
     ...of(o?.putCallVol),
     ...of(o?.callWall),
@@ -475,5 +484,18 @@ export function knownNumbers(d: Dossier): { values: number[]; percents: number[]
     ...of(o?.maxPain),
     ...percents,
   ];
-  return { values: values.filter(Number.isFinite), percents: percents.filter(Number.isFinite) };
+  const tokens = [
+    hm(d.cutoff),
+    clock(d.cutoff),
+    hm(d.entryAt),
+    ...d.bars.map((b) => hm(b.t)),
+    d.cutoff.slice(0, 10),
+    ...(d.earnings.date ? [d.earnings.date] : []),
+    ...(o ? [o.dataDate] : []),
+  ];
+  return {
+    values: values.filter(Number.isFinite),
+    percents: [...percents, ...titles.flatMap((t) => (t.match(/\d+(?:[.,]\d+)?(?=\s?%)/g) ?? []).map(num))].filter(Number.isFinite),
+    tokens: [...new Set(tokens)].sort((a, b) => b.length - a.length),
+  };
 }

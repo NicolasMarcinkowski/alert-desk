@@ -52,7 +52,9 @@ if (!out || !(inTmp(tmp) || inTmp(fs.realpathSync(tmp)))) {
   console.error("fausse commande codex : -o absent ou hors du dossier temporaire, rien n'est écrit");
   process.exit(64);
 }
-if (mode === "ok") {
+if (mode === "ok" || mode === "hiccup") {
+  // « hiccup » : un évènement d'erreur passager, puis le tour aboutit
+  if (mode === "hiccup") console.log(JSON.stringify({ type: "error", message: "stream disconnected, retrying (429)" }));
   console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1900, output_tokens: 55 } }));
   fs.writeFileSync(out, ${JSON.stringify(JSON.stringify(OPINION))});
 } else {
@@ -239,6 +241,12 @@ try {
   assert.equal(r.code, 0, r.out);
   assert.equal(deposits("codex").length, 1, "tâche servie juste après l'erreur : " + r.out);
   assert.match(r.out, /codex · app : HTTP 503/);
+
+  // 10. Codex signale une erreur passagère puis termine son tour : la réponse est déposée, pas un échec
+  await reset({ codex: [{ task: "x11", symbol: "TSLA" }] });
+  await set("codex", "mode", "hiccup");
+  r = await runner(["specialists", "--for", "500"], { AI_PROVIDERS: "codex" });
+  assert.equal(deposits("codex")[0].body.answer?.task, "x11", r.out);
 
   console.log("lanceur des spécialistes ok");
 } finally {

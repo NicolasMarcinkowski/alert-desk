@@ -246,9 +246,10 @@ try {
     const scores = await ideaScores();
     const { sendIdeaDigests } = await import("../src/lib/ideas/digest-job.ts");
     await db.user.create({data:{id:"digest",email:"digest@example.invalid",aiIdeas:true}});
-    await db.notificationChannel.create({data:{userId:"digest",type:"TELEGRAM",configEncrypted:"mock"}});
+    // Discord seul, comme l'utilisateur réel : le bilan doit lui parvenir
+    await db.notificationChannel.create({data:{userId:"digest",type:"DISCORD",configEncrypted:"mock"}});
     const messages = [];
-    const collect = async (...args) => {messages.push(args);return {telegram:{ok:true}};};
+    const collect = async (...args) => {messages.push(args);return {discord:{ok:true}};};
     const digest = () => sendIdeaDigests(at("17:05"), collect);
     await digest();
     assert.equal(messages.length,0);
@@ -258,8 +259,8 @@ try {
     await Promise.all([digest(),digest()]);
     await digest();
     assert.equal(messages.length,1);
-    assert.deepEqual(messages[0][1],{telegram:true,discord:false});
-    assert.equal(messages[0][2].match(/SPY/g).length,2,"aucun rejeu dans Telegram");
+    assert.deepEqual([messages[0][1],messages[0][3]],[{telegram:true,discord:true},"ideas"]);
+    assert.equal(messages[0][2].match(/SPY/g).length,2,"aucun rejeu dans le bilan");
     assert.equal(repairs,1);
     assert.equal(scores.summary.length,3);
     const today = await db.ideaTracking.findUniqueOrThrow({where:{ideaId:"today"}});
@@ -315,6 +316,22 @@ try {
   await notice("notices","radar:follow","OPEN",sampleCard);
   try {
     market.spot.NVDA = 150;
+    // Chaîne encore datée d'avant le signal (retard Yahoo) : ni entrée ni carte
+    market.quotes["NVDA|C|150"] = [1.40,1.45];
+    market.timeMs = at("09:58");
+    Date.now = () => at("10:13");
+    const quiet = calls.length;
+    await watchRadar(Date.now());
+    assert.equal(calls.length,quiet);
+    assert.equal((await db.radarWatch.findUniqueOrThrow({where:{signalId:"follow"}})).entryAsk,null);
+    // Première chaîne datée après le signal : entrée au vendeur, 2 $
+    market.quotes["NVDA|C|150"] = [1.95,2];
+    market.timeMs = at("10:01");
+    Date.now = () => at("10:16");
+    await watchRadar(Date.now());
+    const entered = await db.radarWatch.findUniqueOrThrow({where:{signalId:"follow"}});
+    assert.deepEqual([Number(entered.entryAsk),entered.entryAt.getTime()],[2,at("10:01")]);
+    assert.equal(calls.length,quiet,"pas de palier à l'entrée");
     market.quotes["NVDA|C|150"] = [2.50,2.55];
     market.timeMs = at("10:05");
     Date.now = () => at("10:20");

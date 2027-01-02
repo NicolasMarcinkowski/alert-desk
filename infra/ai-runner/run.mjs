@@ -191,6 +191,7 @@ async function callCodex(prompt, schema, cwd, timeoutMs = CLI_TIMEOUT_MS) {
   });
   const label = `${process.env.CODEX_MODEL ?? "modèle par défaut"} (Codex)`;
   let error = "";
+  let failed = "";
   let usage = {};
   let message = "";
   for (const line of stdout.split("\n")) {
@@ -200,15 +201,16 @@ async function callCodex(prompt, schema, cwd, timeoutMs = CLI_TIMEOUT_MS) {
     } catch {
       continue;
     }
+    // Un évènement « error » peut être passager (reprise du flux) : seul l'échec du tour fait foi
     if (event.type === "error") error = event.message ?? error;
-    if (event.type === "turn.failed") error = event.error?.message ?? error;
+    if (event.type === "turn.failed") failed = event.error?.message || error || "tour en échec";
     if (event.type === "turn.completed") usage = event.usage ?? {};
     if (event.type === "item.completed" && event.item?.type === "agent_message") {
       message = event.item.text ?? message;
     }
   }
-  if (code !== 0 || error) {
-    throw Object.assign(new Error((error || lastLine(stderr) || `codex : code ${code}`).slice(0, 300)), { label });
+  if (code !== 0 || failed) {
+    throw Object.assign(new Error((failed || error || lastLine(stderr) || `codex : code ${code}`).slice(0, 300)), { label });
   }
   const text = (await readFile(outFile, "utf8").catch(() => "")) || message;
   let output;

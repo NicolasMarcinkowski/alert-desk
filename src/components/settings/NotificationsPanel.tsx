@@ -28,7 +28,7 @@ const labels = {
   telegram: "Telegram",
   discord: "Discord",
   morningBrief: "Brief du matin",
-  ideaDigest: "Bilan IA sur Telegram",
+  ideaDigest: "Bilan IA du soir",
   aiIdeas: "Idées IA à l’essai",
 };
 
@@ -212,7 +212,7 @@ export function NotificationsPanel({
                 <span className="text-sm font-semibold">{labels[setting]}</span>
                 <span className="mt-0.5 block text-xs text-ink-soft">
                   {setting === "ideaDigest" ? (
-                    <>Une heure après la clôture américaine, reçois les entrées, sorties et résultats simulés des idées IA à l’essai. Nécessite un canal Telegram actif. Aucun envoi sans activité ou position en cours.</>
+                    <>Une heure après la clôture américaine, reçois les entrées, sorties et résultats simulés des idées IA à l’essai. Part sur Discord, dans le salon des idées IA (et sur Telegram s’il est configuré). Aucun envoi sans activité ou position en cours.</>
                   ) : setting === "morningBrief" ? (
                     <>À 8 h 45, heure de New York, les jours de séance, un message résume les plans
                       ouverts, les échéances proches et le risque engagé. Aucun envoi sans actualité.</>

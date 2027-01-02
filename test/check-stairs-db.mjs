@@ -180,8 +180,8 @@ try {
   let last = of("owner").at(-1).text.split("\n");
   assert.match(last[0], /^ÉCHOUÉ · /);
   // Primes relevées côté acheteur pour 0,65 payé : 0,60 puis 0,40
-  assert.equal(last.at(-2), "+10 min : tient (101,40) · Prime acheteur 0,60 $ (hors frais)");
-  assert.equal(last.at(-1), "+13 min : échoué, une minute a fini sous le niveau (100,80) · Prime acheteur 0,40 $ (hors frais)");
+  assert.equal(last.at(-2), "+10 min : tient (101,40) · Prime acheteur 0,60 $ (cotée avec ~15 min de retard, hors frais)");
+  assert.equal(last.at(-1), "+13 min : échoué, une minute a fini sous le niveau (100,80) · Prime acheteur 0,40 $ (cotée avec ~15 min de retard, hors frais)");
   assert.equal(r.contract.quotes.length, 4, "une prime relevée à chaque marche");
   assert.deepEqual(Object.keys(r.messages).sort(), ["owner", "radar"]);
   await tick("10:18:00", 101.6);
@@ -206,7 +206,7 @@ try {
   assert.deepEqual([r.stage, r.triggeredAt.getTime(), Number(r.triggerPrice), r.checks.length], ["HELD", at("10:21:00"), 99.9, 1], "franchissement réécrit avec son constat");
   assert.deepEqual(kinds("owner").slice(before31), ["PATCH 404", "POST 500", "post"], "message disparu, envoi du remplaçant en panne, puis remis");
   assert.notEqual(r.messages.owner, first, "le nouveau message est gardé pour la suite");
-  assert.match(of("owner").at(-1).text, /^TIENT · [\s\S]*\+10 min : tient \(99,50\) · Prime acheteur 0,50 \$ \(hors frais\)$/);
+  assert.match(of("owner").at(-1).text, /^TIENT · [\s\S]*\+10 min : tient \(99,50\) · Prime acheteur 0,50 \$ \(cotée avec ~15 min de retard, hors frais\)$/);
   assert.equal(of("owner").at(-1).id, r.messages.owner);
 
   // Panne de Discord pendant tout le dernier constat : repris au passage d'horloge suivant
@@ -220,7 +220,7 @@ try {
   await stairsSettled();
   last = of("owner").at(-1);
   assert.deepEqual([last.kind, last.id], ["edit", r.messages.owner]);
-  assert.match(last.text, /^TIENT · [\s\S]*\+20 min : tient \(99,40\) · Prime acheteur 0,50 \$ \(hors frais\)$/);
+  assert.match(last.text, /^TIENT · [\s\S]*\+20 min : tient \(99,40\) · Prime acheteur 0,50 \$ \(cotée avec ~15 min de retard, hors frais\)$/);
   const settled = discord.length;
   stairsTick(now);
   await stairsSettled();

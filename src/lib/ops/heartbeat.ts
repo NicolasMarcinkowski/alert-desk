@@ -12,6 +12,7 @@ export const JOBS = {
   intraday: { key: "cron:intraday", label: "Import intraday IBKR" },
   setups: { key: "cron:setups", label: "Scanner de setups" },
   nightly: { key: "cron:nightly", label: "Nightly (relevés, photos options, issues)" },
+  backup: { key: "cron:backup", label: "Sauvegarde de la base (chaque nuit)" },
 } as const;
 
 const MAX_ERROR_LENGTH = 300;

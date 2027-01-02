@@ -41,7 +41,7 @@ const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}
 // Une balise, pas un simple « < » : « S&P 500 < 5 000 as yields > 4,5 % » doit rester entier.
 const TAG = /<\/?[a-zA-Z][^<>]{0,200}>/g;
 // Une adresse écrite DANS un titre n'a rien à faire dans un dossier.
-const INLINE_URL = /(?:https?:\/\/|www\.)\S+/gi;
+const INLINE_URL = /(?:https?:\/\/|www\.)\S+|(?<![\p{L}\p{Nd}@])[\p{L}\p{Nd}-]+\.[a-z]{2,}\/\S*/giu;
 
 /** Texte venu de l'extérieur, ramené à une ligne sans balise, adresse ni caractère invisible. */
 export function plain(value: unknown, limit: number): string {

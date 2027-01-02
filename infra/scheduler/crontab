@@ -4,4 +4,5 @@
 */15 13-21 * * 1-5 sh /scripts/cron-call.sh intraday
 36,46,56 19,20 * * 1-5 sh /scripts/cron-call.sh setups
 0 7 * * * sh /scripts/cron-call.sh nightly
-0 2 * * * sh /scripts/backup.sh >> /logs/backup.log 2>&1
+# La sauvegarde rapporte son issue à l'app : un échec ou une nuit sans sauvegarde se voit dans Réglages › Santé.
+0 2 * * * sh /scripts/backup.sh >> /logs/backup.log 2>&1; sh /scripts/cron-call.sh backup "exit=$?"

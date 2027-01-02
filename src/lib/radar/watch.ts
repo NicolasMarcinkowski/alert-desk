@@ -20,3 +20,16 @@ export function radarStep(start:number, now:number, previous:number, milestone:n
   const reached = premiumStep(ask, q.bid);
   return {outcome,milestone:Math.max(milestone,reached),level:reached,quote:q};
 }
+
+/**
+ * Entrée simulée du suivi : la prime vendeur de la PREMIÈRE chaîne datée après
+ * la détection. La prime affichée à l'annonce vient d'une chaîne Yahoo datée
+ * d'environ 15 minutes plus tôt : mesurer depuis elle créditait au suivi le
+ * mouvement même qui avait fait naître le signal.
+ */
+export function entryQuote(start: number, chainTime: number, leg: {ask?: number|null; bid?: number|null} | undefined) {
+  const ask = leg?.ask;
+  if (!(chainTime > start) || typeof ask !== "number" || !Number.isFinite(ask) || !(ask > 0)) return null;
+  if (typeof leg?.bid === "number" && leg.bid > ask) return null;
+  return {ask, at: chainTime};
+}

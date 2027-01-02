@@ -16,6 +16,7 @@ import { setBars, barsStale, pruneBars } from "@/lib/marketdata/bar-cache";
 import { getOptionsAnalysis } from "@/lib/marketdata/options-chain";
 import { formatOptionName } from "@/lib/utils/format";
 import { TAPE_SYMBOLS } from "@/lib/marketdata/tape";
+import { primingSessionDay } from "@/lib/ideas/calendar";
 import { runPlanUpkeep } from "@/lib/plans/upkeep";
 import { maybeRecalibratePlans } from "@/lib/plans/recalibrate";
 import { pollRealQuotes, syncWantedOptions } from "@/lib/plans/real-quotes-job";
@@ -66,8 +67,8 @@ interface EngineState {
   realQuotesTimer: ReturnType<typeof setInterval> | null;
   /** Ticks en attente du prochain flush SSE (dernier tick par symbole) */
   tickBuffer: Map<string, Quote>;
-  /** Re-priming REST quotidien des symboles websocket (prevClose frais) */
-  lastPrimeDayUtc: string | null;
+  /** Séance NY du dernier re-priming REST des symboles websocket (prevClose frais) */
+  lastPrimeDay: string | null;
   lastTickAt: number | null;
   lastError: string | null;
   /** Verrou anti-chevauchement du polling REST (cycle > intervalle) */
@@ -91,7 +92,7 @@ function state(): EngineState {
       flushTimer: null,
       realQuotesTimer: null,
       tickBuffer: new Map(),
-      lastPrimeDayUtc: null,
+      lastPrimeDay: null,
       lastTickAt: null,
       lastError: null,
       polling: false,
@@ -308,11 +309,13 @@ async function refreshSubscriptions(): Promise<void> {
     }
 
     // Priming REST : le websocket ne pousse pas de prevClose — au premier
-    // abonnement ET à chaque nouveau jour UTC (sinon dayChangePct et les
-    // alertes PCT_CHANGE_DAY restent figés sur la clôture du premier jour)
-    const todayUtc = new Date().toISOString().slice(0, 10);
-    if (wsCandidates.length > 0 && (wsChanged || s.lastPrimeDayUtc !== todayUtc)) {
-      s.lastPrimeDayUtc = todayUtc;
+    // abonnement ET une fois par séance, juste après l'ouverture de New York.
+    // Surtout pas au changement de jour UTC (19-20 h à New York) : le
+    // fournisseur y rend encore l'avant-veille pour « clôture précédente », et
+    // toute la séance suivante aurait affiché la variation de DEUX jours.
+    const session = primingSessionDay(Date.now());
+    if (wsCandidates.length > 0 && (wsChanged || (session !== null && s.lastPrimeDay !== session))) {
+      if (session !== null) s.lastPrimeDay = session;
       for (const ref of wsCandidates) {
         void fetchQuote(ref).then((q) => q && onQuote(q));
       }

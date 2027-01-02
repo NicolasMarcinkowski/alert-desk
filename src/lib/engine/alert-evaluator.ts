@@ -1,4 +1,5 @@
 import { ideaAlert, readableNote } from "@/lib/ideas/note";
+import { inRegularSession } from "@/lib/ideas/calendar";
 /**
  * Évaluateur d'alertes — branché sur chaque tick du cache de quotes.
  *
@@ -34,7 +35,7 @@ import { categoryOfRule } from "@/lib/notify/routing";
 import { formatSignedMoney } from "@/lib/utils/format";
 import type { Quote } from "@/lib/marketdata/types";
 import { getBars } from "@/lib/marketdata/bar-cache";
-import { closesWithLive, completedBars } from "@/lib/marketdata/bar-series";
+import { liveSeries } from "@/lib/marketdata/bar-series";
 import { rsi, sma, highest, lowest } from "@/lib/indicators";
 import { getCachedAnalysis } from "@/lib/marketdata/options-chain";
 import { estimatePremium, type Contract } from "@/lib/plans/estimate";
@@ -324,10 +325,9 @@ function computeCondition(
     case "RSI_ABOVE": {
       const bars = getBars(rule.symbolKey);
       if (!bars) return null; // bougies pas encore chargées → dormant
-      const value = rsi(
-        closesWithLive(bars, quote.last),
-        clampInt(rule.params.period, 2, 100, 14)
-      );
+      const series = liveSeries(bars, quote.last, quote.ts);
+      if (!series) return null;
+      const value = rsi(series.closes, clampInt(rule.params.period, 2, 100, 14));
       if (value == null) return null;
       return {
         value,
@@ -348,8 +348,10 @@ function computeCondition(
       // cours live). On ne tire que sur la bascule du signe de (fast - slow),
       // sinon une règle armée alors que fast>slow depuis longtemps tirerait
       // un faux « croisement » dès le 1er tick.
-      const now = closesWithLive(bars, quote.last);
-      const prev = completedBars(bars).map((b) => b.c);
+      const series = liveSeries(bars, quote.last, quote.ts);
+      if (!series) return null;
+      const now = series.closes;
+      const prev = series.completed.map((b) => b.c);
       const fNow = sma(now, fastP);
       const sNow = sma(now, slowP);
       const fPrev = sma(prev, fastP);
@@ -368,8 +370,10 @@ function computeCondition(
       const bars = getBars(rule.symbolKey);
       if (!bars) return null;
       const lookback = clampInt(rule.threshold, 2, 400, 20);
-      // Niveau = extrême des séances DÉJÀ clôturées (hors bougie du jour)
-      const completed = completedBars(bars);
+      // Niveau = extrême des séances DÉJÀ clôturées (hors bougie du jour du cours)
+      const series = liveSeries(bars, quote.last, quote.ts);
+      if (!series) return null;
+      const completed = series.completed;
       if (rule.type === "BREAKOUT_HIGH") {
         const level = highest(completed.map((b) => b.h), lookback);
         if (level == null) return null;
@@ -521,8 +525,17 @@ async function fire(rule: RuleRuntime, value: number, quote: Quote): Promise<voi
   });
 }
 
+/**
+ * Entrées des idées IA et niveaux des setups : mesurés sur la séance régulière
+ * seulement (`level_cross`), donc évalués sur un cours de la séance seulement.
+ * Sinon une transaction d'avant-ouverture consommerait l'alerte (règle MANUAL)
+ * pour un franchissement que la mesure ne reconnaîtra jamais.
+ */
+const SESSION_ONLY = new Set(["ideas", "setups"]);
+
 async function evaluateRule(rule: RuleRuntime, quote: Quote): Promise<void> {
   if (rule.expiresAtMs !== null && Date.now() >= rule.expiresAtMs) return;
+  if (SESSION_ONLY.has(rule.params.managedBy ?? "") && !inRegularSession(quote.ts)) return;
   const result = computeCondition(rule, quote);
   if (!result) return;
   const { value, condition } = result;

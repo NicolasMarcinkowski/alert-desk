@@ -42,3 +42,20 @@ export function completedBars(bars: Bar[], now: number = Date.now()): Bar[] {
     ? bars.slice(0, -1)
     : bars;
 }
+
+/**
+ * Séries d'un cours en direct, datées par l'heure DU COURS et non par
+ * l'horloge : la nuit, le week-end ou un jour férié, le dernier cours connu est
+ * la clôture de la dernière séance — daté par l'horloge (un autre jour UTC), il
+ * était ajouté comme une bougie de plus, et les moyennes glissaient d'un cran
+ * sans aucun mouvement de prix (faux croisements, RSI qui dérive). `null` si le
+ * cours est plus ancien que la dernière bougie : il ne dit rien de la séance.
+ */
+export function liveSeries(
+  bars: Bar[],
+  last: number,
+  priceAt: number
+): { closes: number[]; completed: Bar[] } | null {
+  if (bars.length && dayOf(priceAt) < dayOf(bars[bars.length - 1].t)) return null;
+  return { closes: closesWithLive(bars, last, priceAt), completed: completedBars(bars, priceAt) };
+}

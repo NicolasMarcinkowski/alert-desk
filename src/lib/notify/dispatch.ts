@@ -1,38 +1,46 @@
 /**
  * Fan-out des notifications d'alerte vers les canaux de l'utilisateur.
- * Chaque canal est tenté avec 2 retries (backoff court), les canaux en
- * parallèle ; le résultat par canal est retourné pour être journalisé dans
- * AlertEvent.deliveries.
+ * Les canaux partent en parallèle ; le résultat par canal est retourné pour
+ * être journalisé dans AlertEvent.deliveries. Un canal n'est retenté qu'une
+ * fois, et seulement si le message n'est PAS parti (429 avec une attente
+ * courte, service jamais joint) : une issue inconnue (délai dépassé, coupure,
+ * 5xx) n'est jamais renvoyée — le message a pu être accepté, le renvoyer
+ * ferait un doublon. Même règle que les cassures publiques (`afterAttempt`).
  */
 
 import { prisma } from "@/lib/db/client";
 import { open } from "@/lib/crypto";
 import { sendTelegram } from "./telegram";
 import { sendDiscord, type DiscordCard } from "./discord";
+import type { SendResult } from "./outcome";
+import { afterAttempt } from "@/lib/opportunities/delivery";
 import { discordTarget, type Category, type ChannelTarget, type RouteMode } from "./routing";
 
 export interface DeliveryResult {
   ok: boolean;
+  /** Issue inconnue : le message a pu partir — ne pas le renvoyer */
+  uncertain?: boolean;
   error?: string;
   at: string;
 }
 
 export type Deliveries = Partial<Record<"telegram" | "discord", DeliveryResult>>;
 
-const RETRY_DELAYS_MS = [1_000, 3_000];
-
-async function withRetries(
-  send: () => Promise<{ ok: boolean; error?: string }>
-): Promise<DeliveryResult> {
-  let last: { ok: boolean; error?: string } = { ok: false, error: "non tenté" };
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+async function withRetries(send: () => Promise<SendResult>): Promise<DeliveryResult> {
+  let last: SendResult = { ok: false, error: "non tenté" };
+  for (let attempt = 1; ; attempt++) {
     last = await send();
-    if (last.ok) break;
-    if (attempt < RETRY_DELAYS_MS.length) {
-      await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
-    }
+    const next = afterAttempt(last, attempt);
+    if (!("retryInMs" in next)) break;
+    await new Promise((r) => setTimeout(r, next.retryInMs));
   }
-  return { ok: last.ok, ...(last.error ? { error: last.error } : {}), at: new Date().toISOString() };
+  const error = last.uncertain ? `issue inconnue, non renvoyé : ${last.error ?? ""}`.trim() : last.error;
+  return {
+    ok: last.ok,
+    ...(last.uncertain ? { uncertain: true } : {}),
+    ...(error ? { error } : {}),
+    at: new Date().toISOString(),
+  };
 }
 
 export type ChannelKey = "telegram" | "discord";

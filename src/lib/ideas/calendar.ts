@@ -1,4 +1,4 @@
-import { nyMinute, sessionCloseMinute } from "@/lib/marketdata/ny-time";
+import { nyDay, nyMinute, SESSION_OPEN_MINUTE, sessionCloseMinute } from "@/lib/marketdata/ny-time";
 
 // NYSE, communiqué du 23 décembre 2025. Actualiser avant fin 2028.
 const closed = new Set([
@@ -17,4 +17,22 @@ export function isTradingDay(day: string) {
 export function sessionClose(day: string) {
   const noon = Date.parse(day + "T12:00:00Z");
   return noon + (sessionCloseMinute(day) - nyMinute(noon)) * 60000;
+}
+
+/** L'instant tombe-t-il dans la séance régulière de New York (jours fériés et demi-séances compris) ? */
+export function inRegularSession(ms: number) {
+  const day = nyDay(ms);
+  const minute = nyMinute(ms);
+  return isTradingDay(day) && minute >= SESSION_OPEN_MINUTE && minute < sessionCloseMinute(day);
+}
+
+/**
+ * Séance dont la clôture de la veille fait foi à cet instant : le jour de bourse
+ * NY à partir de 9 h 31, `null` avant (ou un jour sans séance). Avant
+ * l'ouverture, un fournisseur rend encore pour « clôture précédente » celle de
+ * l'avant-veille : la relire à ce moment fausserait la variation du jour.
+ */
+export function primingSessionDay(ms: number): string | null {
+  const day = nyDay(ms);
+  return isTradingDay(day) && nyMinute(ms) > SESSION_OPEN_MINUTE ? day : null;
 }

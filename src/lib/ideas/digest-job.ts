@@ -7,7 +7,8 @@ export async function sendIdeaDigests(now = Date.now(), dispatch = dispatchToUse
   if (!day) return;
   const eligible = {
     ideaDigest: true,
-    notificationChannels: { some: { enabled: true, type: "TELEGRAM" as const } },
+    // Discord (salon de la catégorie « idées IA ») ou Telegram : ce que l'utilisateur a configuré
+    notificationChannels: { some: { enabled: true } },
     OR: [{ideaDigestDay: null}, {ideaDigestDay: {lt: day}}],
   };
   const users = await prisma.user.findMany({where: eligible, select: {id:true}});
@@ -25,8 +26,8 @@ export async function sendIdeaDigests(now = Date.now(), dispatch = dispatchToUse
     try {
       const claimed = await prisma.user.updateMany({where:{id,...eligible}, data:{ideaDigestDay:day}});
       if (!claimed.count) continue;
-      const result = await dispatch(id,{telegram:true,discord:false},text,"ideas");
-      if (!result.telegram?.ok) console.error("[ideas] bilan Telegram non confirmé");
-    } catch { console.error("[ideas] échec du bilan Telegram"); }
+      const result = await dispatch(id,{telegram:true,discord:true},text,"ideas");
+      if (!result.telegram?.ok && !result.discord?.ok) console.error("[ideas] bilan IA non confirmé");
+    } catch { console.error("[ideas] échec du bilan IA"); }
   }
 }

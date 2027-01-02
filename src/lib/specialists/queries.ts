@@ -104,6 +104,8 @@ export interface PilotView {
   providers: ProviderView[];
   /** Jour de bourse affiché : aujourd'hui, ou la dernière séance vue par le pilote */
   day: string | null;
+  /** Signaux de la séance affichée, pris en charge et écartés (la liste s'arrête à 80) */
+  counts: { admitted: number; excluded: number };
   events: EventView[];
   exclusions: { label: string; count: number }[];
   calls: CallCounts[];
@@ -227,15 +229,25 @@ export async function getPilotView(now = Date.now()): Promise<PilotView> {
   });
   const day = lastEvent?.day ?? null;
   const since = new Date(now - 31 * DAY_MS);
-  const [events, availability, recent, newsCounts, reads, earnings, opinions, report, baseline] =
+  const [events, dayCounts, availability, recent, newsCounts, reads, earnings, opinions, report, baseline] =
     await Promise.all([
+      // Ni le dossier ni la consigne : l'écran ne les montre pas, et il se relit toutes les 10 s
       day
         ? prisma.specialistEvent.findMany({
             where: { day },
             orderBy: [{ detectedAt: "desc" }, { id: "asc" }],
             take: 80,
-            include: { tasks: { orderBy: { provider: "asc" } } },
+            select: {
+              id: true, signalId: true, symbol: true, direction: true, mode: true, status: true,
+              exclusion: true, detail: true, tier: true, detectedAt: true, deadlineAt: true,
+              entryAt: true, dossierHash: true, strategyVersion: true, executionVersion: true,
+              tasks: { orderBy: { provider: "asc" } },
+            },
           })
+        : [],
+      // Comptes de la séance entière : la liste ci-dessus s'arrête à 80
+      day
+        ? prisma.specialistEvent.groupBy({ by: ["status", "exclusion", "detail"], where: { day }, _count: true })
         : [],
       providerAvailability(IDEA_PROVIDERS, now),
       prisma.specialistTask.findMany({
@@ -308,10 +320,10 @@ export async function getPilotView(now = Date.now()): Promise<PilotView> {
       }));
 
   const excluded = new Map<string, number>();
-  for (const e of events) {
-    if (e.status !== "EXCLUDED") continue;
-    const label = e.detail ?? EXCLUSION_LABELS[e.exclusion as Exclusion] ?? "motif inconnu";
-    excluded.set(label, (excluded.get(label) ?? 0) + 1);
+  for (const g of dayCounts) {
+    if (g.status !== "EXCLUDED") continue;
+    const label = g.detail ?? EXCLUSION_LABELS[g.exclusion as Exclusion] ?? "motif inconnu";
+    excluded.set(label, (excluded.get(label) ?? 0) + g._count);
   }
 
   return {
@@ -330,6 +342,10 @@ export async function getPilotView(now = Date.now()): Promise<PilotView> {
       usedThisMonth: a.usedThisMonth,
     })),
     day,
+    counts: {
+      admitted: dayCounts.filter((g) => g.status === "ADMITTED").reduce((n, g) => n + g._count, 0),
+      excluded: dayCounts.filter((g) => g.status === "EXCLUDED").reduce((n, g) => n + g._count, 0),
+    },
     events: events.map((e) => {
       const o = outcome(e.signalId, e.strategyVersion, e.executionVersion);
       return {

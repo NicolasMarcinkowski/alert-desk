@@ -39,8 +39,13 @@ services:
     container_name: alert-desk-db
     restart: unless-stopped
     logging: *default-logging
-    env_file:
-      - .env
+    # Les seuls identifiants de la base — pas tout le .env : sinon clés de
+    # chiffrement, jetons d'administration et clés d'API se liraient par
+    # `docker inspect alert-desk-db`, et toute retouche du .env recréait la base.
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env on NAS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env on NAS}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env on NAS}
     volumes:
       # Postgres 18+ : monter /var/lib/postgresql (les données vont dans un
       # sous-dossier versionné 18/docker, requis pour pg_upgrade --link)

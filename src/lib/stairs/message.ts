@@ -65,7 +65,8 @@ export function stairMessage(v: StairView): string {
   const checks = v.checks.map((c) => {
     const option =
       contract && c.optionBid
-        ? ` · Prime acheteur ${fr(c.optionBid)} $ (hors frais)`
+        ? // Yahoo : la prime a environ 15 min de retard sur le cours constaté — le dire, elle n'est pas de cet instant
+          ` · Prime acheteur ${fr(c.optionBid)} $ (${contract.live ? "hors frais" : "cotée avec ~15 min de retard, hors frais"})`
         : "";
     const verdict = c.held ? "tient" : c.early ? `échoué, une minute a fini ${sideOfLevel}` : "échoué";
     return `+${c.afterMinutes} min : ${verdict} (${fr(c.price)})${option}`;

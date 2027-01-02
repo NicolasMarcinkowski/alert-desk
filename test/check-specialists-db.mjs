@@ -229,10 +229,13 @@ try {
   assert.deepEqual([(await event(tslaAgain)).exclusion, (await event(amd)).exclusion, (await event(amd)).detail, await event(meta)], ["meme_titre", "donnee_manquante", "aucune bougie de la séance en mémoire", null]);
   at(D1, "10:30:55");
   r = await tick(Date.now(), slow);
-  assert.deepEqual([(await event(meta)).exclusion, (await event(meta)).detail], ["donnee_manquante", "issue Radar non inscrite au laboratoire"]);
+  assert.equal(await event(meta), null, "issue pas encore inscrite : on l'attend tant qu'un avis peut arriver à temps");
   at(D1, "10:31:00");
   await tick(Date.now(), slow);
   assert.deepEqual([await states(msft), await states(nvda)], [{ claude: "ANSWERED", codex: "ANSWERED" }, { claude: "ANSWERED", codex: "ANSWERED" }]);
+  at(D1, "10:31:45");
+  await tick(Date.now(), slow);
+  assert.deepEqual([(await event(meta)).exclusion, (await event(meta)).detail], ["donnee_manquante", "issue Radar non inscrite au laboratoire"]);
   view = await getPilotView(Date.now());
   assert.deepEqual([shown("NVDA", "codex").waitedMs, shown("MSFT", "codex").waitedMs], [30_000, 0], "l'attente d'une place est mesurée");
   assert.deepEqual(view.exclusions, [{ label: "aucune bougie de la séance en mémoire", count: 1 }, { label: "issue Radar non inscrite au laboratoire", count: 1 }, { label: "second signal du même titre dans l'heure", count: 1 }]);

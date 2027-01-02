@@ -43,8 +43,6 @@ import {
 import type { SimulatedCall } from "./simulator";
 
 const DAY_MS = 86_400_000;
-/** Le Radar inscrit son issue au laboratoire juste après le signal : on lui laisse ce délai */
-const OUTCOME_WAIT_MS = 10_000;
 /** Une date de résultats qui n'a pas pu être lue n'est pas redemandée avant ce délai */
 const EARNINGS_RETRY_MS = 30 * 60_000;
 const RADAR_STRATEGY = Number(strategyVersion.slice(1));
@@ -187,9 +185,8 @@ export async function collectEarnings(
   state.earningsRunning = true;
   const today = nyDay(now);
   // Le calendrier a son propre débit : les derniers titres sont lus bien après le premier. Chaque
-  // relevé porte l'heure où SA réponse est arrivée, pas celle du début du passage — sinon une date
-  // obtenue après un signal passerait pour connue avant lui.
-  const started = Date.now();
+  // relevé porte l'heure où SA réponse est arrivée — sinon une date obtenue après un signal
+  // passerait pour connue avant lui.
   let written = 0;
   try {
     for (const symbol of RADAR_SYMBOLS) {
@@ -209,7 +206,8 @@ export async function collectEarnings(
       }
       try {
         const info = await fetchEarnings(symbol);
-        const seenAt = now + (Date.now() - started);
+        // L'heure où la réponse est arrivée, pas celle du début du passage
+        const seenAt = Date.now();
         const draft = earningsFact(symbol, info);
         await prisma.specialistRead.createMany({
           data: [
@@ -240,6 +238,8 @@ export async function collectEarnings(
 /** Retire les titres de presse et les relevés de plus de 30 jours. Les dossiers figés gardent leur copie. */
 export async function purgeMemory(now = Date.now()): Promise<{ facts: number; reads: number }> {
   const cutoff = new Date(now - PROTOCOL.retentionDays * DAY_MS);
+  // Les événements SIMULÉS ne servent qu'à éprouver le circuit : gardés 30 jours. Les réels restent.
+  await prisma.specialistEvent.deleteMany({ where: { mode: "SIMULATED", createdAt: { lt: cutoff } } });
   const [facts, reads] = await Promise.all([
     prisma.specialistFact.deleteMany({ where: { kind: "NEWS", firstSeenAt: { lt: cutoff } } }),
     prisma.specialistRead.deleteMany({ where: { observedAt: { lt: cutoff } } }),
@@ -340,6 +340,12 @@ async function processSignal(
       select: { regime: true, context: true },
     }),
   ]);
+  // Le Radar a réécrit le relevé de presse de ce titre depuis la dernière lecture de la mémoire :
+  // le dossier attend le passage suivant, sinon il manquerait des articles vus avant la détection.
+  const head = await prisma.radarScan.findUnique({ where: { symbol: signal.symbol }, select: { updated: true } });
+  if (head && head.updated <= signal.detected && memory().scans.get(signal.symbol) !== head.updated.getTime()) {
+    return "deferred";
+  }
   const admission = admit(
     { signalId: signal.id, symbol: signal.symbol, detectedAt, payload: signal.payload },
     {
@@ -378,11 +384,19 @@ async function processSignal(
       throw e;
     }
   };
-  if (!admission.admitted) return exclude(admission.reason);
+  if (!admission.admitted) {
+    // Arrivé trop tard parce que l'issue du Radar ne s'est jamais inscrite : c'est elle qui manquait
+    if (admission.reason === "trop_tard" && admission.signal && !reference && timing.tier !== null) {
+      return exclude("donnee_manquante", "issue Radar non inscrite au laboratoire");
+    }
+    return exclude(admission.reason);
+  }
 
   // L'avis se mesure contre l'issue Radar à 1 h de ce signal : sans elle, rien à comparer
   if (!reference) {
-    if (now - detectedAt < OUTCOME_WAIT_MS) return "deferred";
+    // Le Radar inscrit son issue juste après le signal, mais le premier signal du jour attend une
+    // lecture Yahoo des bougies du SPY : on l'attend tant qu'un avis peut encore arriver à temps.
+    if (now < timing.deadlineAt - PROTOCOL.minLeadMs) return "deferred";
     return exclude("donnee_manquante", "issue Radar non inscrite au laboratoire");
   }
 

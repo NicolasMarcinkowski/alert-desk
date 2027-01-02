@@ -279,7 +279,8 @@ check("dossier chargé : reste sous la borne", long.ok && renderBrief(long.dossi
 
 // ── Contrôle de la réponse ───────────────────────────────────
 const known = { ids: citableIds(d), ...knownNumbers(d) };
-check("valeurs reprises du dossier : blocs chiffrés seulement, pas les heures ni les volumes", [known.values.includes(251.4), known.values.includes(90), known.values.includes(20), known.values.includes(9000), known.values.includes(35), known.percents], [true, true, true, false, false, [1.82, 48.2]]);
+check("valeurs reprises du dossier : blocs chiffrés et échelles, pas les volumes", [known.values.includes(251.4), known.values.includes(90), known.values.includes(20), known.values.includes(9000), known.values.includes(35), known.percents], [true, true, true, false, false, [1.82, 48.2]]);
+check("heures et dates du dossier reprises comme jetons", ["10:10", "10:05", "10:00", "2027-01-04", "2027-01-27", "2026-12-31"].every((t) => known.tokens.includes(t)), true);
 /** « SUIVRE » / « PASSER » si le texte est gardé, « retrait:motif » s'il est retiré (décision comptée), « refus:motif » sinon. */
 const answer = (over: Record<string, unknown> = {}) => {
   const r = checkAnswer({ decision: "SUIVRE", reason: "Cassure nette avec du volume.", risk: "Retour sous le niveau d'invalidation.", facts: ["S", "N"], ...over }, known);
@@ -306,7 +307,7 @@ check("lien", answer({ reason: "Voir https://example.com pour le détail." }), "
 check("lien raccourci", [answer({ risk: "Détail sur bit.ly/abc." }), answer({ risk: "Voir t.me/canal pour la suite." }), answer({ risk: "Lire www.exemple.test." })], ["refus:lien", "refus:lien", "refus:lien"]);
 check("contrat compact", answer({ reason: "Le 250C profite de la cassure." }), "refus:contrat");
 check("symbole OCC", answer({ reason: "TSLA 270115C00260000 est liquide." }), "refus:contrat");
-check("prix d'exercice", [answer({ risk: "Le prix d’exercice est loin." }), answer({ risk: "Un strike proche suffit." })], ["refus:contrat", "refus:contrat"]);
+check("prix d'exercice et strike : texte retiré, décision gardée", [answer({ risk: "Le prix d’exercice est loin." }), answer({ risk: "Un strike proche suffit." }), answer({ reason: "Le mur de calls à 260 sert d'aimant, strike le plus chargé.", facts: ["O"] })], ["retrait:option", "retrait:option", "retrait:option"]);
 
 // Français courant : ni refus ni retrait
 check("phrases ordinaires gardées telles quelles", [
@@ -325,7 +326,18 @@ check("phrases ordinaires gardées telles quelles", [
   "Rien de neuf avant l'échéance mensuelle des résultats.",
   "Les vendeurs reprennent la main sur les acheteurs.",
   "Au-dessus de 250.05 la cassure tient.",
-].map((reason) => answer({ reason })).filter((verdict) => verdict !== "SUIVRE"), []);
+  // Revue du 2 janv. 2027 : valeurs, heures et dates du dossier, tournures qui décrivent le marché
+  "Résultats le 2027-01-27, après l'horizon d'une heure.",
+  "Score 90 sur 100 et volume 2,30 fois la normale.",
+  "Au-dessus de la fourchette des 30 premières minutes.",
+  "Les 3 dernières bougies montent, la bougie de 10:00 clôture à 251,40.",
+  "Entrée à la bougie de 10:10, dans le sens du signal.",
+  "Pression d'achat 0,81 et cours au-dessus du VWAP.",
+  "Le marché achète la nouvelle des livraisons.",
+  "Volume de vente faible sur la séance.",
+  "Photo d'options de la séance du 2026-12-31.",
+  "Actualités sur 72 heures, rien de contraire.",
+].map((reason) => [reason, answer({ reason })]).filter(([, verdict]) => verdict !== "SUIVRE"), []);
 
 // Retrait du texte sur soupçon : la décision reste comptée
 check("ordres et niveaux à viser", [

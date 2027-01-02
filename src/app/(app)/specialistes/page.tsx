@@ -114,7 +114,7 @@ export default async function SpecialistsPage() {
   if (!canViewPilot(session?.user?.email)) notFound();
   const view = await getPilotView(new Date().getTime());
   const admitted = view.events.filter((e) => e.admitted);
-  const excluded = view.events.length - admitted.length;
+  const excluded = view.counts.excluded;
   const byProvider = (event: EventView, provider: string) => event.tasks.find((t) => t.provider === provider);
   const latencies = [
     ...view.latencies.real.map((l) => ({ ...l, kind: "réel" })),
@@ -182,7 +182,7 @@ export default async function SpecialistsPage() {
           title={view.day ? `Séance du ${DAY.format(new Date(`${view.day}T12:00:00Z`))}` : "Séance"}
           actions={
             <span className="text-xs text-ink-mute">
-              {signals(admitted.length)} pris en charge · {excluded} écarté
+              {signals(view.counts.admitted)} pris en charge · {excluded} écarté
               {excluded > 1 ? "s" : ""}
             </span>
           }

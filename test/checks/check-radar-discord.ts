@@ -18,7 +18,7 @@ assert.notEqual(lower.color,card.color);
 assert.match(lower.description,/Aucun contrat coté/);
 assert.doesNotMatch(lower.description,/Invalide|Volume|CALL|PUT/);
 
-const {radarStep} = await import("../../src/lib/radar/watch.ts");
+const {radarStep, entryQuote} = await import("../../src/lib/radar/watch.ts");
 const t = time.getTime();
 const step = (minutes:number, bid:number, spot=389, previous=0, milestone=0, delay=15) =>
   radarStep(t,t+(minutes+delay)*60000,previous,milestone,"CALL",386,4,{time:t+minutes*60000,spot,bid});
@@ -33,6 +33,15 @@ assert.equal(step(13,2,385)?.outcome,"STOP");
 assert.equal(step(60,3)?.outcome,"TIME");
 assert.equal(step(85,3)?.outcome,"INCOMPLETE");
 assert.equal(radarStep(t,t+60000,0,0,"PUT",390,4,{time:t+60000,bid:2,spot:391})?.outcome,"STOP");
+
+// Entrée : première chaîne datée APRÈS la détection, jamais la prime affichée à l'annonce (datée ~15 min avant)
+assert.equal(entryQuote(t, t, {ask:4, bid:3.9}), null, "chaîne datée de la détection même : pas encore");
+assert.equal(entryQuote(t, t-15*60000, {ask:4, bid:3.9}), null, "chaîne antérieure au signal");
+assert.deepEqual(entryQuote(t, t+60000, {ask:4.2, bid:4.1}), {ask:4.2, at:t+60000});
+assert.deepEqual(entryQuote(t, t+60000, {ask:4.2, bid:null}), {ask:4.2, at:t+60000}, "vendeur seul : entrée possible");
+assert.equal(entryQuote(t, t+60000, {ask:null, bid:4.1}), null, "sans vendeur, pas d'entrée");
+assert.equal(entryQuote(t, t+60000, {ask:4, bid:4.5}), null, "fourchette inversée");
+assert.equal(entryQuote(t, t+60000, undefined), null);
 
 const {matchesContract, currentChain} = await import("../../src/lib/options/quote-validity.ts");
 assert.ok(matchesContract("TSLA","2027-01-04","CALL",392.5,"TSLA270104C00392500"));

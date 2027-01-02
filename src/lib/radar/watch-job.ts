@@ -3,12 +3,12 @@ import { prisma } from "@/lib/db/client";
 import { chainOnce } from "@/lib/options/contract-quote";
 import { currentChain, matchesContract } from "@/lib/options/quote-validity";
 import { change, money, displayContract, drainNotices, identify, pnlIcon } from "@/lib/notify/follow";
-import { radarStep } from "./watch";
+import { entryQuote, radarStep } from "./watch";
 import type { RadarWatch } from "@/generated/prisma";
 
 async function advance(w: RadarWatch, now: number) {
   const start = w.started.getTime();
-  const ask = Number(w.ask);
+  let ask = w.entryAsk === null ? NaN : Number(w.entryAsk);
   const invalid = w.invalid === null ? null : Number(w.invalid);
   let stopAt = w.stopAt;
   const step = (q: Parameters<typeof radarStep>[7]) => radarStep(start, now,
@@ -20,6 +20,16 @@ async function advance(w: RadarWatch, now: number) {
     const time = chain.marketTimeMs;
     if (time <= Math.max(start,w.observed?.getTime() ?? 0) || !(chain.spot>0)) return;
     const leg = (w.right==="CALL"?chain.calls:chain.puts).find(l=>l.standardContract===w.contract);
+    // Pas d'entrée tant qu'aucune chaîne datée après la détection n'a coté le contrat
+    if (!Number.isFinite(ask)) {
+      const entry = leg && leg.strike === Number(w.strike) &&
+        matchesContract(w.symbol,w.expiry,w.right,leg.strike,w.contract) ? entryQuote(start,time,leg) : null;
+      if (!entry) return;
+      const set = await prisma.radarWatch.updateMany({where:{signalId:w.signalId,entryAsk:null},
+        data:{entryAsk:entry.ask.toFixed(6),entryAt:new Date(entry.at)}});
+      if (!set.count) return;
+      ask = entry.ask;
+    }
     const validBid = leg?.bid && leg.strike === Number(w.strike) &&
       matchesContract(w.symbol,w.expiry,w.right,leg.strike,w.contract) &&
       (leg.ask==null || leg.ask>=leg.bid);
@@ -39,10 +49,12 @@ async function advance(w: RadarWatch, now: number) {
   const status = !quote ? "⚠️ SUIVI INCOMPLET" :
     outcome ? "CLOSE "+pnlIcon(quote.bid-ask)+" "+change(ask,quote.bid) : "UPDATE "+stepLabel(level);
   const reason = outcome==="STOP"?"🛑 Invalidation observée":outcome==="TIME"?"⏱ Fin du suivi à 1 h":
-    outcome?(stopAt?"Invalidation observée, revente non cotée":"Aucune sortie mesurable"):"Position simulée ouverte";
+    outcome?(!Number.isFinite(ask)?"Aucune entrée cotée après la détection":
+      stopAt?"Invalidation observée, revente non cotée":"Aucune sortie mesurable"):"Position simulée ouverte";
   const card = identify(ref, {
     title:status+" · "+displayContract(w.contract),
-    description:quote ? money(ask)+" → "+money(quote.bid)+" acheteur · **"+change(ask,quote.bid)+" brut**\n"+reason : reason,
+    description:quote ? money(ask)+" → "+money(quote.bid)+" acheteur · **"+change(ask,quote.bid)+" brut**\n"+reason
+      +"\nEntrée : première cotation datée après le signal" : reason,
     color:outcome?0x9278db:0xf0b741,
     footer:{text:"Radar · Simulation à l’essai · Yahoo différé, heure du titre"},
     timestamp:new Date(quote?.time??now).toISOString(),
