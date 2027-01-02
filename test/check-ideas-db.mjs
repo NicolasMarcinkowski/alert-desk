@@ -124,7 +124,9 @@ try {
 
   // 6. Deux dépôts de la même réponse en même temps : idées et alertes écrites une seule fois
   const answer = { provider: "claude", model: "grand-modele (Claude Code)", summary: "Tendance intacte.", ideas: [idea], inputTokens: 4302, outputTokens: 150 };
-  await db.paperPortfolio.create({ data: { provider: "claude", life: 1, version: 1, startCash: "1000", startFx: "1" } });
+  // Vie déjà ouverte sous les règles en vigueur : aucun cours de change à lire
+  const { PAPER_VERSION } = await import("../src/lib/paper/rules.ts");
+  await db.paperPortfolio.create({ data: { provider: "claude", life: 1, version: PAPER_VERSION, startCash: "1000", startFx: "1" } });
   answer.opens = [{ symbol: "SPY", right: "CALL", expiryDays: 14, moneyness: "ATM",
     contracts: 1, stopSpot: 200, targetSpot: 210, exitDays: 3, reason: "Tendance intacte." }];
   // Échec de la dernière écriture dans la base éphémère. Le même dépôt reste possible.
@@ -139,7 +141,7 @@ try {
   assert.equal(await db.signalOutcome.count({ where: { source: "IDEAS", strategyKey: "idee_ia_claude" } }) > 0, true);
   assert.equal(await db.paperOrder.count(), 1);
   const outcome = await db.signalOutcome.findFirst({ where: { source: "IDEAS", horizon: "1h" } });
-  assert.equal(outcome.strategyVersion, 4);
+  assert.equal(outcome.strategyVersion, 5, "PROMPT_VERSION 5 : suivi des titres tenus et repères stables");
   assert.equal(outcome.context.potential.rows.length, 4);
   assert.match((await db.alertRule.findFirst()).params.note, /Aucun contrat/);
   const { getIdeas } = await import("../src/lib/ideas/queries.ts");

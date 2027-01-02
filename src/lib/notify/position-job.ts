@@ -29,7 +29,7 @@ export async function positionNotices(now:number) {
   }
 
   async function observe(ref:string, source:string, symbol:string, right:string, expiry:string,
-    contract:string, entry:number, bought:Date, pending?:{at:Date; reason:string}) {
+    contract:string, entry:number, entryBid:number|null, bought:Date, pending?:{at:Date; reason:string}) {
     const label = displayContract(contract);
     if (pending) {
       if (pending.at < since.gte || pending.at > since.lte) return;
@@ -49,11 +49,12 @@ export async function positionNotices(now:number) {
     const leg = (right==="CALL"?chain.calls:chain.puts).find(l=>l.standardContract===contract);
     if (!leg?.bid || (leg.ask!=null && leg.bid>leg.ask) ||
         !matchesContract(symbol,expiry,right,leg.strike,contract)) return;
-    const level = premiumStep(entry,leg.bid);
+    const level = premiumStep(entry,leg.bid,entryBid);
     if (!level) return;
     await publish(ref,stepName(level),{
       title:"UPDATE "+stepLabel(level)+" · "+label,
-      description:money(entry)+" → "+money(leg.bid)+" acheteur · **"+change(entry,leg.bid)+" brut**\nPosition simulée ouverte",
+      description:money(entry)+" → "+money(leg.bid)+" acheteur · **"+change(entry,leg.bid)+" brut**\nPosition simulée ouverte"+
+        (level<0&&entryBid!==null?"\nPalier mesuré depuis l’acheteur à l’entrée ("+money(entryBid)+")":""),
       footer:{text:source+" · À l’essai · Yahoo différé, heure du titre"},color:0xf0b741,
       timestamp:new Date(chain.marketTimeMs).toISOString(),
     });
@@ -97,7 +98,8 @@ export async function positionNotices(now:number) {
       exit?{reason:r.sellAt?r.state:r.optionState,price:r.sellBid==null?null:Number(r.sellBid),
         net:r.optionNet==null?null:Number(r.optionNet)}:undefined, levels(r.idea.symbol,r.idea.targetSpot,r.idea.stopSpot));
     if (!exit && r.expiry) await observe("idea:"+r.ideaId,source,r.idea.symbol,r.idea.direction,r.expiry,
-      r.contract,Number(r.buyAsk),r.buyAt,r.exitAt?{at:r.exitAt,reason:r.state}:undefined);
+      r.contract,Number(r.buyAsk),r.buyBid==null?null:Number(r.buyBid),r.buyAt,
+      r.exitAt?{at:r.exitAt,reason:r.state}:undefined);
   }
 
   for (const portfolio of await activePortfolios()) {
@@ -105,7 +107,8 @@ export async function positionNotices(now:number) {
     for (const p of positions) {
       const order = pending.find(o => o.closesFillId===p.fillId && o.action==="CLOSE");
       await observe("paper:"+p.fillId,"Gestion libre · "+portfolio.provider,p.symbol,p.right,
-        p.expiry,p.contract,p.priceCents/100,p.openedAt,order?{at:order.decidedAt,reason:order.origin}:undefined);
+        p.expiry,p.contract,p.priceCents/100,p.entryBidCents===null?null:p.entryBidCents/100,p.openedAt,
+        order?{at:order.decidedAt,reason:order.origin}:undefined);
     }
   }
 }

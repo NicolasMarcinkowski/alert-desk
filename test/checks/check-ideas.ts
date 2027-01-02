@@ -1,6 +1,6 @@
 /* Contrôle des idées IA : photo du marché transmise au modèle et tri de ses propositions (pur). */
 import { snapshotTable, symbolSnapshot, type SymbolSnapshot } from "../../src/lib/ideas/snapshot.ts";
-import { addSessions, validateIdeas, type ProposedIdea } from "../../src/lib/ideas/validate.ts";
+import { addSessions, ideaHoldsSymbol, validateIdeas, type ProposedIdea } from "../../src/lib/ideas/validate.ts";
 import { ideaNote } from "../../src/lib/ideas/note.ts";
 import { ANSWER_JSON_SCHEMA, parseAnswer } from "../../src/lib/ideas/answer.ts";
 import { IDEA_PROVIDERS, isIdeaProvider, strategyKey } from "../../src/lib/ideas/providers.ts";
@@ -103,7 +103,21 @@ check("résultats dans 23 jours : accepté", reason({ symbol: "AMD", entryLevel:
 check("ETF : pas de contrôle de résultats", reason({ symbol: "SPY", entryLevel: 603, stopSpot: 597, targetSpot: 612 }), "retenue");
 check("thèse trop courte", reason({ thesis: "Ça monte." }), "thèse trop courte ou trop longue");
 check("thèse avec un lien", reason({ thesis: "Voir https://exemple.test pour le détail de cette idée." }), "thèse contenant un lien");
-check("idée déjà ouverte sur le titre", reason({}, { ...ctx, openSymbols: new Set(["NVDA"]) }), "idée déjà ouverte sur ce titre");
+check("idée déjà ouverte sur le titre", reason({}, { ...ctx, openSymbols: new Set(["NVDA"]) }), "idée déjà ouverte ou encore suivie sur ce titre");
+
+// ── Un titre reste tenu tant que le suivi de l'idée entrée n'est pas soldé (PROMPT_VERSION 5) ──
+{
+  const live = (state: string, optionState = "WAITING", origin = "LIVE") => ({ origin, state, optionState });
+  check("entrée encore surveillée", ideaHoldsSymbol({ validUntil: today, tracking: null }, today), true);
+  // Défaut constaté : idée valable jusqu'au 28, entrée le 28, position tenue jusqu'à cinq séances après
+  check("fenêtre d'entrée passée, position du suivi ouverte", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: live("OPEN", "OPEN") }, today), true);
+  check("titre soldé, option en attente de revente", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: live("TARGET", "OPEN") }, today), true);
+  check("suivi pas encore mis à jour après la fenêtre", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: live("WAITING") }, today), true);
+  check("suivi soldé : titre libre", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: live("STOPPED", "CLOSED") }, today), false);
+  check("jamais entrée : titre libre", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: live("NO_ENTRY", "NO_ENTRY") }, today), false);
+  check("rejeu (BACKFILL) : ne tient pas le titre", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: live("OPEN", "OPEN", "BACKFILL") }, today), false);
+  check("sans suivi, fenêtre passée : titre libre", ideaHoldsSymbol({ validUntil: "2026-12-24", tracking: null }, today), false);
+}
 
 // Lot : deux idées sur NVDA, puis trois autres titres → la 2e NVDA et la 4e idée valide sont écartées
 const tsla: ProposedIdea = { ...call, symbol: "TSLA", entryLevel: 405, stopSpot: 395, targetSpot: 420 };
@@ -112,7 +126,7 @@ const amd: ProposedIdea = { ...call, symbol: "AMD", entryLevel: 121, stopSpot: 1
 const batch = validateIdeas([call, { ...call, entryLevel: 153 }, tsla, spy, amd], ctx);
 check("au plus trois idées, une par titre", [batch.kept.map((i) => i.symbol), batch.rejected], [
   ["NVDA", "TSLA", "SPY"],
-  [{ symbol: "NVDA", reason: "idée déjà ouverte sur ce titre" }, { symbol: "AMD", reason: "au-delà de 3 idées" }],
+  [{ symbol: "NVDA", reason: "idée déjà ouverte ou encore suivie sur ce titre" }, { symbol: "AMD", reason: "au-delà de 3 idées" }],
 ]);
 check("liste vide : rien à faire", validateIdeas([], ctx), { kept: [], rejected: [] });
 

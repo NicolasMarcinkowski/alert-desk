@@ -9,10 +9,11 @@ import type { RadarWatch } from "@/generated/prisma";
 async function advance(w: RadarWatch, now: number) {
   const start = w.started.getTime();
   let ask = w.entryAsk === null ? NaN : Number(w.entryAsk);
+  let entryBid = w.entryBid === null ? null : Number(w.entryBid);
   const invalid = w.invalid === null ? null : Number(w.invalid);
   let stopAt = w.stopAt;
   const step = (q: Parameters<typeof radarStep>[7]) => radarStep(start, now,
-    w.observed?.getTime() ?? 0, w.milestone, w.right, invalid, ask, q, stopAt?.getTime());
+    w.observed?.getTime() ?? 0, w.milestone, w.right, invalid, ask, q, stopAt?.getTime(), entryBid);
   let result = step(null);
   if (!result) {
     const chain = await chainOnce(w.symbol,Date.parse(w.expiry)/1000);
@@ -26,9 +27,10 @@ async function advance(w: RadarWatch, now: number) {
         matchesContract(w.symbol,w.expiry,w.right,leg.strike,w.contract) ? entryQuote(start,time,leg) : null;
       if (!entry) return;
       const set = await prisma.radarWatch.updateMany({where:{signalId:w.signalId,entryAsk:null},
-        data:{entryAsk:entry.ask.toFixed(6),entryAt:new Date(entry.at)}});
+        data:{entryAsk:entry.ask.toFixed(6),entryAt:new Date(entry.at),entryBid:entry.bid?.toFixed(6) ?? null}});
       if (!set.count) return;
       ask = entry.ask;
+      entryBid = entry.bid;
     }
     const validBid = leg?.bid && leg.strike === Number(w.strike) &&
       matchesContract(w.symbol,w.expiry,w.right,leg.strike,w.contract) &&
@@ -40,6 +42,14 @@ async function advance(w: RadarWatch, now: number) {
       await prisma.radarWatch.updateMany({where:{signalId:w.signalId,stopAt:null},data:{stopAt}});
     }
     if (!validBid) return;
+    // Entrée sans acheteur : la première cotation suivante avec acheteur devient
+    // la référence des paliers négatifs (jamais une valeur reconstituée)
+    if (entryBid === null) {
+      const set = await prisma.radarWatch.updateMany({where:{signalId:w.signalId,entryBid:null},
+        data:{entryBid:leg.bid!.toFixed(6)}});
+      if (!set.count) return;
+      entryBid = leg.bid!;
+    }
     result = step({time,bid:leg.bid!,spot:chain.spot});
   }
   if (!result) return;
@@ -54,7 +64,8 @@ async function advance(w: RadarWatch, now: number) {
   const card = identify(ref, {
     title:status+" · "+displayContract(w.contract),
     description:quote ? money(ask)+" → "+money(quote.bid)+" acheteur · **"+change(ask,quote.bid)+" brut**\n"+reason
-      +"\nEntrée : première cotation datée après le signal" : reason,
+      +"\nEntrée : première cotation datée après le signal"
+      +(!outcome && level<0 && entryBid!==null ? "\nPalier mesuré depuis l’acheteur à l’entrée ("+money(entryBid)+")" : "") : reason,
     color:outcome?0x9278db:0xf0b741,
     footer:{text:"Radar · Simulation à l’essai · Yahoo différé, heure du titre"},
     timestamp:new Date(quote?.time??now).toISOString(),

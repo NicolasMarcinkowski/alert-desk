@@ -68,6 +68,26 @@ const digestRow = {idea:{provider:"claude",symbol:"SPY",direction:"PUT",run:{pro
 assert.match(digestText(day,[digestRow])!, /SPY ↓ entrée titre · stop -2,10 % · option vendue -15,00/);
 assert.equal(digestText("2026-12-28",[digestRow]),null);
 assert.match(digestText("2026-12-28",[{...digestRow,state:"OPEN",exitAt:null}])!,/titre ouvert/);
+// Bilan long : Telegram jusqu'à 3 900 caractères, Discord refuse au-delà de 2 000 en `content`
+{
+  const {DIGEST_LIMITS} = await import("../../src/lib/ideas/digest.ts");
+  const many = Array.from({length:100},(_,i)=>({...digestRow,idea:{...digestRow.idea,symbol:"T"+String(i).padStart(2,"0")}}));
+  const telegram = digestText(day,many)!, discord = digestText(day,many,DIGEST_LIMITS.discord)!;
+  const full = digestText(day,many,1e9)!;
+  assert.ok(full.length > 3900, "le bilan d'essai dépasse les deux limites");
+  assert.ok(telegram.length <= 3900);
+  assert.ok(discord.length <= 2000, "Discord : au plus 2 000 caractères ("+discord.length+")");
+  assert.ok(discord.endsWith("\nSuite dans Signaux › Idées IA"));
+  assert.ok(telegram.endsWith("\nSuite dans Signaux › Idées IA"));
+  // Coupe propre : chaque ligne gardée est une ligne entière du bilan complet
+  for (const text of [telegram, discord]) {
+    const kept = text.split("\n").slice(0,-1);
+    assert.deepEqual(kept, full.split("\n").slice(0,kept.length));
+  }
+  assert.equal(telegram, digestText(day,many,DIGEST_LIMITS.telegram), "Telegram inchangé par défaut");
+  const short = digestText(day,[digestRow])!;
+  assert.equal(digestText(day,[digestRow],DIGEST_LIMITS.discord), short, "bilan court : même texte sur les deux canaux");
+}
 assert.equal(both.targetProgress,undefined);
 const near = measureIdeaPlan(plan,[bar(start,99,102.8),bar(start+STEP_MS,100,104,97)],later);
 assert.ok(near.targetProgress! > 0.9 && near.targetProgress! < 1);

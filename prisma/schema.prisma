@@ -1506,6 +1506,9 @@ model RadarWatch {
   /// Entrée simulée : prime vendeur de la première chaîne datée après la détection, et sa date
   entryAsk Decimal? @map("entry_ask") @db.Decimal(18,6)
   entryAt DateTime? @map("entry_at")
+  /// Prix acheteur de la cotation d'entrée (ou, s'il manquait, de la première cotation suivante avec acheteur) :
+  /// référence des paliers NÉGATIFS, pour que la seule fourchette ne les déclenche pas
+  entryBid Decimal? @map("entry_bid") @db.Decimal(18,6)
   invalid Decimal? @db.Decimal(18,6)
   started DateTime
   observed DateTime?

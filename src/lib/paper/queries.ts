@@ -6,8 +6,8 @@ import { signalCode } from "@/lib/notify/reference";
 import { prisma } from "@/lib/db/client";
 import { IDEA_PROVIDERS, PROVIDER_LABELS, type IdeaProvider } from "@/lib/ideas/providers";
 import { drawdownPct, realized } from "./performance";
-import { PAPER_RULES } from "./rules";
-import { activePortfolio, loadState } from "./store";
+import { PAPER_RULES, PAPER_VERSION } from "./rules";
+import { activePortfolio, loadState, toRow } from "./store";
 
 export interface PaperJournalLine {
   id: string;
@@ -45,8 +45,18 @@ export interface PaperView {
   mark: { day: string; equity: number; spyEquity: number | null } | null;
   marks: { day: string; equity: number; spyEquity: number | null }[];
   bankruptcies: number;
-  /** Vies terminées, de la plus ancienne à la plus récente */
-  pastLives: { life: number; startedAt: string; endedAt: string; startCash: number; lastEquity: number }[];
+  /** Vies terminées, de la plus ancienne à la plus récente (faillite, ou règles remplacées) */
+  pastLives: {
+    life: number;
+    version: number;
+    startedAt: string;
+    endedAt: string;
+    endReason: string | null;
+    startCash: number;
+    lastEquity: number;
+  }[];
+  /** Vies d'une version antérieure des règles qui se soldent d'elles-mêmes */
+  retiring: { life: number; version: number; positions: number; pending: number; startCash: number; lastEquity: number }[];
   /** Résultat toutes vies confondues : capital engagé à chaque départ, et ce qu'il vaut */
   allLives: { invested: number; value: number };
   positions: {
@@ -80,6 +90,7 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     marks: [],
     bankruptcies: 0,
     pastLives: [],
+    retiring: [],
     allLives: { invested: 0, value: 0 },
     positions: [],
     journal: [],
@@ -101,13 +112,31 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     orderBy: { life: "asc" },
     include: { marks: { orderBy: { day: "desc" }, take: 1 } },
   });
-  base.bankruptcies = ended.length;
+  base.bankruptcies = ended.filter((p) => p.endReason === "faillite").length;
   base.pastLives = ended.map((p) => ({
     life: p.life,
+    version: p.version,
     startedAt: p.startedAt.toISOString(),
     endedAt: p.endedAt!.toISOString(),
+    endReason: p.endReason,
     startCash: Number(p.startCash),
     lastEquity: p.marks[0] ? Number(p.marks[0].equity) : 0,
+  }));
+  const older = await prisma.paperPortfolio.findMany({
+    where: { provider, endedAt: null, version: { not: PAPER_VERSION } },
+    orderBy: { life: "asc" },
+    include: { marks: { orderBy: { day: "desc" }, take: 1 } },
+  });
+  base.retiring = await Promise.all(older.map(async (p) => {
+    const state = await loadState(toRow(p));
+    return {
+      life: p.life,
+      version: p.version,
+      positions: state.positions.length,
+      pending: state.pending.length,
+      startCash: Number(p.startCash),
+      lastEquity: p.marks[0] ? Number(p.marks[0].equity) : state.cashCents / 100,
+    };
   }));
   const portfolio = await activePortfolio(provider);
   if (!portfolio) return base;
@@ -141,15 +170,16 @@ async function viewOf(provider: IdeaProvider): Promise<PaperView> {
     realized: state.realized,
     drawdown: drawdownPct(portfolio.startCashCents / 100, series),
     allLives: {
-      invested: base.pastLives.reduce((s, l) => s + l.startCash, portfolio.startCashCents / 100),
-      value: base.pastLives.reduce(
+      invested: [...base.pastLives, ...base.retiring].reduce((s, l) => s + l.startCash, portfolio.startCashCents / 100),
+      value: [...base.pastLives, ...base.retiring].reduce(
         (s, l) => s + l.lastEquity,
         series[series.length - 1]?.equity ?? state.cashCents / 100
       ),
     },
     positions: state.positions.map((p) => ({
       ref: p.ref,
-      label: `${signalCode("paper:"+p.fillId)} · ${p.symbol} ${p.right === "CALL" ? "call" : "put"} ${p.strike} · ${p.expiry}`,
+      // Le repère est déjà le code de la position (#P-…), celui que voient le modèle et Discord
+      label: `${p.symbol} ${p.right === "CALL" ? "call" : "put"} ${p.strike} · ${p.expiry}`,
       contracts: p.contracts,
       price: p.priceCents / 100,
       cost: p.costCents / 100,

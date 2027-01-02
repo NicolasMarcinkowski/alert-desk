@@ -56,7 +56,7 @@ import {
   type OptionsContext,
   type SymbolSnapshot,
 } from "./snapshot";
-import { validateIdeas } from "./validate";
+import { ideaHoldsSymbol, UNRESOLVED_TRACKING, validateIdeas } from "./validate";
 
 /** Passages par mois et par auteur. */
 export const MAX_RUNS_PER_MONTH = 40;
@@ -269,12 +269,28 @@ async function prepare(provider: IdeaProvider, now: number): Promise<Prepared | 
     return { status: "skipped", detail: `données de marché insuffisantes (${snapshots.size} titres)` };
   }
   // Chaque auteur ne voit que ses propres idées ouvertes : les choix de l'un
-  // ne retirent pas de titres à l'autre.
+  // ne retirent pas de titres à l'autre. Ouverte = entrée encore surveillée,
+  // ou idée entrée dont le suivi en direct n'est pas soldé.
+  const unresolved = { in: [...UNRESOLVED_TRACKING] };
   const open = await prisma.idea.findMany({
-    where: { provider, validUntil: { gte: new Date(`${today}T00:00:00Z`) } },
-    select: { symbol: true },
+    where: {
+      provider,
+      OR: [
+        { validUntil: { gte: new Date(`${today}T00:00:00Z`) } },
+        { tracking: { is: { origin: "LIVE", OR: [{ state: unresolved }, { optionState: unresolved }] } } },
+      ],
+    },
+    select: {
+      symbol: true,
+      validUntil: true,
+      tracking: { select: { origin: true, state: true, optionState: true } },
+    },
   });
-  const openSymbols = new Set(open.map((i) => i.symbol));
+  const openSymbols = new Set(
+    open
+      .filter((i) => ideaHoldsSymbol({ ...i, validUntil: i.validUntil.toISOString().slice(0, 10) }, today))
+      .map((i) => i.symbol)
+  );
   const regime = spy ? (REGIMES[classifyRegime(spy, now)] ?? null) : null;
   const prompt = {
     system: SYSTEM_PROMPT,

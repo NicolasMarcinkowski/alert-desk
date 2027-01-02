@@ -13,7 +13,7 @@ import {
   pickExpiry,
   pickLeg,
 } from "../../src/lib/paper/execution.ts";
-import { PAPER_RULES, validateDecision, type ProposedOpen } from "../../src/lib/paper/rules.ts";
+import { levelAlreadyReached, PAPER_RULES, PAPER_VERSION, validateDecision, type ProposedOpen } from "../../src/lib/paper/rules.ts";
 
 let failures = 0;
 function check(label: string, got: unknown, want: unknown) {
@@ -31,7 +31,7 @@ function check(label: string, got: unknown, want: unknown) {
 const ctx = {
   today: "2026-12-28", // lundi
   lastClose: new Map([["NVDA", 150], ["SPY", 740], ["AMD", 120], ["MSFT", 480], ["AAPL", 250], ["TSLA", 400]]),
-  positions: [{ ref: "P1", fillId: "fill-spy", symbol: "SPY" }],
+  positions: [{ ref: "#P-1A2B3C4", fillId: "fill-spy", symbol: "SPY" }],
   pendingSymbols: new Set(["AMD"]),
   closingFillIds: new Set<string>(),
 };
@@ -68,13 +68,36 @@ check(
 );
 check("motif coupé à 240 caractères", validateDecision([open({ reason: "x".repeat(500) })], [], ctx).opens[0].reason.length, PAPER_RULES.maxReasonLength);
 {
-  const d = validateDecision([], [{ position: "p1", reason: "objectif proche" }, { position: "P1", reason: "encore" }, { position: "P9", reason: "?" }], ctx);
-  check("clôture retenue", d.closes, [{ fillId: "fill-spy", symbol: "SPY", reason: "objectif proche" }]);
-  check("clôture en double et position inconnue", d.rejected.map((r) => r.reason), ["clôture déjà demandée", "position inconnue"]);
+  const d = validateDecision([], [{ position: " p-1a2b3c4 ", reason: "objectif proche" }, { position: "#P-1A2B3C4", reason: "encore" }, { position: "#P-9999999", reason: "?" }], ctx);
+  check("clôture retenue (repère recopié sans # ni casse)", d.closes, [{ fillId: "fill-spy", symbol: "SPY", reason: "objectif proche" }]);
+  check("clôture en double et repère inconnu", d.rejected.map((r) => r.reason), ["clôture déjà demandée", "repère de position inconnu ou position déjà soldée"]);
 }
-check("clôture déjà en attente", validateDecision([], [{ position: "P1", reason: "x" }], { ...ctx, closingFillIds: new Set(["fill-spy"]) }).rejected.map((r) => r.reason), ["clôture déjà demandée"]);
+// Repère stable : l'ancien numéro d'ordre « P1 » ne désigne plus rien. Une position
+// réglée entre la consigne et la réponse ne décale pas la cible d'une clôture.
+check("ancien repère « P1 » écarté", validateDecision([], [{ position: "P1", reason: "x" }], ctx).rejected.map((r) => r.reason), ["repère de position inconnu ou position déjà soldée"]);
+{
+  const shown = [{ ref: "#P-AAAAAAA", fillId: "fill-amd", symbol: "AMD" }, { ref: "#P-BBBBBBB", fillId: "fill-nvda", symbol: "NVDA" }];
+  // AMD réglée à l'échéance avant le dépôt : il ne reste que NVDA, qui garde son repère
+  const after = { ...ctx, positions: [shown[1]] };
+  check("clôture de NVDA après règlement d'AMD : toujours NVDA", validateDecision([], [{ position: "#P-BBBBBBB", reason: "x" }], after).closes.map((c) => c.symbol), ["NVDA"]);
+  check("clôture d'AMD déjà réglée : écartée, jamais reportée sur NVDA", validateDecision([], [{ position: "#P-AAAAAAA", reason: "x" }], after).closes, []);
+}
+check("clôture déjà en attente", validateDecision([], [{ position: "#P-1A2B3C4", reason: "x" }], { ...ctx, closingFillIds: new Set(["fill-spy"]) }).rejected.map((r) => r.reason), ["clôture déjà demandée"]);
 // Clôturer ne libère pas le titre le jour même : la revente n'est pas encore faite
-check("clôture puis rachat le même jour refusé", reasons([open({ symbol: "SPY", stopSpot: 730, targetSpot: 760 })], [{ position: "P1", reason: "x" }]), ["une position ou un ordre existe déjà sur ce titre"]);
+check("clôture puis rachat le même jour refusé", reasons([open({ symbol: "SPY", stopSpot: 730, targetSpot: 760 })], [{ position: "#P-1A2B3C4", reason: "x" }]), ["une position ou un ordre existe déjà sur ce titre"]);
+
+// ── Achat : niveau de sortie déjà atteint à l'heure de la cotation (v2) ──
+check("version des règles d'exécution", PAPER_VERSION, 2);
+// Défaut constaté : CALL, objectif +1 % (151,50 sur une clôture à 150), ouverture à +1,5 % (152,25)
+check("call : objectif déjà dépassé à l'achat", levelAlreadyReached("CALL", 152.25, 144, 151.5), "TARGET");
+check("call : objectif touché exactement", levelAlreadyReached("CALL", 151.5, 144, 151.5), "TARGET");
+check("call : stop déjà cassé à l'achat", levelAlreadyReached("CALL", 143.9, 144, 160), "STOP");
+check("call : stop touché exactement", levelAlreadyReached("CALL", 144, 144, 160), "STOP");
+check("call : entre les deux, achat possible", levelAlreadyReached("CALL", 151.9, 144, 160), null);
+check("put : objectif déjà atteint", levelAlreadyReached("PUT", 139, 156, 140), "TARGET");
+check("put : stop déjà dépassé", levelAlreadyReached("PUT", 156.5, 156, 140), "STOP");
+check("put : entre les deux", levelAlreadyReached("PUT", 150, 156, 140), null);
+check("cours illisible : rien n'est conclu", [levelAlreadyReached("CALL", 0, 144, 160), levelAlreadyReached("CALL", NaN, 144, 160)], [null, null]);
 
 // ── Choix de l'échéance et du contrat ──
 const at = (day: string) => Date.parse(`${day}T00:00:00Z`) / 1000;

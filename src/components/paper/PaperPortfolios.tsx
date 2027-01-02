@@ -1,6 +1,7 @@
 import { Stamp } from "@/components/ui/Stamp";
 import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
 import { getPaperViews, PAPER_START_EUR, type PaperJournalLine, type PaperView } from "@/lib/paper/queries";
+import { PAPER_VERSION } from "@/lib/paper/rules";
 import { formatDate, formatDateTime, formatSignedPct } from "@/lib/utils/format";
 
 const usd = (v: number) =>
@@ -114,12 +115,17 @@ function PortfolioCard({ view }: { view: PaperView }) {
 
       {view.management.map(({ version, lives, stats }) => (
         <div key={version} className="mt-3 rounded-lg bg-accent/5 p-3">
-          <div className="text-xs text-ink-soft">Gestion libre v{version} · {lives} portefeuille(s), faillites incluses</div>
+          <div className="text-xs text-ink-soft">Gestion libre v{version} · {lives} portefeuille(s), faillites incluses{version < PAPER_VERSION ? " · règles remplacées" : ""}</div>
           Taux de réussite <strong>{stats.closed ? formatSignedPct(100 * stats.wins / stats.closed).replace("+", "") : "—"}</strong>
           {" · "}{stats.wins} gains sur {stats.closed} clôtures
           {stats.closed > 0 && <p>Net {usd(stats.netCents / 100)} · Moyenne {usd(stats.netCents / 100 / stats.closed)}</p>}
           {stats.closed < 30 && <p className="text-xs text-warn">Moins de 30 clôtures</p>}
         </div>
+      ))}
+      {view.retiring.map((r) => (
+        <p key={r.life} className="mt-2 text-xs text-ink-soft">
+          {`Vie n° ${r.life} (règles v${r.version}) en cours de solde : ${r.positions} position(s) et ${r.pending} ordre(s) en cours, revendus par leurs sorties automatiques. Aucun nouvel achat ; ses résultats restent comptés en v${r.version}.`}
+        </p>
       ))}
       {view.life === null ? (
         <p className="mt-3 text-ink-soft">
@@ -166,7 +172,7 @@ function PortfolioCard({ view }: { view: PaperView }) {
               {closed < 30 && <span className="text-warn"> · Moins de 30 clôtures</span>}
             </p>
           </div>
-          {valued && view.pastLives.length > 0 && (
+          {valued && view.pastLives.length + view.retiring.length > 0 && (
             <div className="mt-2 rounded-lg border border-edge-soft px-3 py-2 text-xs">
               <p className="text-ink-soft">
                 {"Toutes vies confondues : "}
@@ -181,7 +187,7 @@ function PortfolioCard({ view }: { view: PaperView }) {
               <ul className="mt-1 text-ink-mute">
                 {view.pastLives.map((l) => (
                   <li key={l.life}>
-                    {`Vie n° ${l.life}, du ${day(l.startedAt)} au ${day(l.endedAt)} : partie de ${usd(l.startCash)}, finie à ${usd(l.lastEquity)} (faillite).`}
+                    {`Vie n° ${l.life} (v${l.version}), du ${day(l.startedAt)} au ${day(l.endedAt)} : partie de ${usd(l.startCash)}, finie à ${usd(l.lastEquity)} (${l.endReason ?? "close"}).`}
                   </li>
                 ))}
               </ul>

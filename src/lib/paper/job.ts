@@ -9,6 +9,11 @@
  *
  * Idempotent : un ordre n'a qu'une exécution (contrainte en base), une journée
  * qu'un relevé. Un portefeuille en échec n'arrête pas l'autre.
+ *
+ * Une vie ouverte sous une version antérieure des règles (`PAPER_VERSION`) ne
+ * prend plus d'achat : ses positions vont à leurs sorties automatiques, puis
+ * la vie se ferme au premier relevé du soir où elle n'a plus rien en cours.
+ * Ses résultats restent comptés sous sa version, jamais sous la nouvelle.
  */
 
 import { IDEA_PROVIDERS } from "@/lib/ideas/providers";
@@ -38,6 +43,7 @@ import {
   pickLeg,
   type Leg,
 } from "./execution";
+import { levelAlreadyReached, PAPER_VERSION, RETIRED_REASON } from "./rules";
 import {
   activePortfolios,
   dollars,
@@ -155,6 +161,15 @@ async function fillOpen(
   cashCents: number,
   clock: Clock
 ): Promise<number> {
+  if (portfolio.version !== PAPER_VERSION) {
+    await unfilled(
+      portfolio.id,
+      order.id,
+      `règles d'exécution remplacées (v${PAPER_VERSION}) : cette vie ne prend plus d'achat`,
+      clock.now
+    );
+    return 0;
+  }
   // Un achat décidé un matin vaut pour la séance de ce jour-là, pas au-delà
   const expired =
     clock.today > order.runDay ||
@@ -183,6 +198,21 @@ async function fillOpen(
   }
   const chain = expiryEpoch(nearest.expiry) === epoch ? nearest : await chainFor(order.symbol, clock.now, epoch);
   if (!chain || expiryEpoch(chain.expiry) !== epoch || !chainUsable(chain, clock, decidedAt)) return 0;
+
+  // Sortie déjà acquise au cours de la cotation retenue : acheter pour revendre
+  // aussitôt n'est pas l'ordre décidé. Même règle que le suivi des idées (MISSED).
+  if (order.stopSpot !== null && order.targetSpot !== null) {
+    const reached = levelAlreadyReached(order.right, chain.spot, order.stopSpot, order.targetSpot);
+    if (reached) {
+      await unfilled(
+        portfolio.id,
+        order.id,
+        `${reached === "TARGET" ? "objectif" : "stop"} déjà atteint par le titre à l'heure de la cotation (${chain.spot.toFixed(2)} $) : achat non passé`,
+        clock.now
+      );
+      return 0;
+    }
+  }
 
   const leg = pickLeg(legsOf(chain, order.right), chain.spot, order.right, order.moneyness);
   if (!leg) {
@@ -436,6 +466,28 @@ async function tickPortfolio(portfolio: PaperPortfolioRow, clock: Clock): Promis
 
   // 3. Relevé du soir
   await markPortfolio(portfolio, clock);
+
+  // 4. Vie d'une version antérieure : fermée une fois soldée et relevée
+  if (portfolio.version !== PAPER_VERSION) await retireIfSettled(portfolio, clock);
+}
+
+/**
+ * Ferme une vie d'une version antérieure quand elle n'a plus ni position ni
+ * ordre, après le relevé du jour (sa dernière valeur est alors sa trésorerie).
+ * Seule la fin de vie s'écrit ; une vie déjà fermée (faillite) n'est pas touchée.
+ */
+async function retireIfSettled(portfolio: PaperPortfolioRow, clock: Clock): Promise<void> {
+  const state = await loadState(portfolio);
+  if (state.positions.length > 0 || state.pending.length > 0) return;
+  const marked = await prisma.paperMark.count({ where: { portfolioId: portfolio.id, day: clock.today } });
+  if (marked === 0) return;
+  const { count } = await prisma.paperPortfolio.updateMany({
+    where: { id: portfolio.id, endedAt: null },
+    data: { endedAt: new Date(clock.now), endReason: RETIRED_REASON },
+  });
+  if (count > 0) {
+    console.log(`[paper] ${portfolio.provider} : vie n° ${portfolio.life} (règles v${portfolio.version}) soldée et fermée`);
+  }
 }
 
 /** Appelé par le moteur à chaque rafraîchissement. Ne lève jamais. */
@@ -445,11 +497,13 @@ export async function runPaperTick(now = Date.now()): Promise<void> {
   m.running = true;
   try {
     const portfolios = await activePortfolios();
-    if (portfolios.length < IDEA_PROVIDERS.length && await prisma.user.findFirst({
+    const current = (provider: string) =>
+      portfolios.some(p => p.provider === provider && p.version === PAPER_VERSION);
+    if (IDEA_PROVIDERS.some(p => !current(p)) && await prisma.user.findFirst({
       where: {aiIdeas:true}, select:{id:true},
     })) {
       for (const provider of IDEA_PROVIDERS) {
-        if (!portfolios.some(p => p.provider === provider)) {
+        if (!current(provider)) {
           try {
             portfolios.push(await openPortfolio(provider));
           } catch {

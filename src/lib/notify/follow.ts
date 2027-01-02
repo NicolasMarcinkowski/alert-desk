@@ -1,5 +1,5 @@
 import { signalCode } from "./reference";
-import { reachedOrPassed } from "./milestones";
+import { canBeSuperseded, reachedOrPassed } from "./milestones";
 import type { DiscordNotice } from "@/generated/prisma";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/client";
@@ -69,7 +69,9 @@ async function deliver(row: DiscordNotice) {
     where:{userId_ref_stage:{userId,ref,stage:"OPEN"}},
   });
   if (opening?.status === "READY" || opening?.status === "PENDING") return;
-  if (stage !== "CLOSE") {
+  // Une carte OPEN qui attend une nouvelle tentative n'est jamais remplacée
+  // par un palier créé entre-temps : c'est le palier qui l'attend.
+  if (canBeSuperseded(stage)) {
     const later = await prisma.discordNotice.findFirst({where:{userId,ref,
       OR:[{stage:"CLOSE"},{stage:{not:"OPEN"},createdAt:{gt:row.createdAt}}]}});
     if (later) return update("SUPERSEDED");

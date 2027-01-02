@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db/client";
 import { dispatchToUser } from "@/lib/notify/dispatch";
-import { digestDay, digestText } from "./digest";
+import { DIGEST_LIMITS, digestDay, digestText } from "./digest";
 
 export async function sendIdeaDigests(now = Date.now(), dispatch = dispatchToUser) {
   const day = digestDay(now);
@@ -20,14 +20,19 @@ export async function sendIdeaDigests(now = Date.now(), dispatch = dispatchToUse
     include:{idea:{select:{provider:true,symbol:true,direction:true,run:{select:{promptVersion:true}}}}},
     orderBy:{idea:{createdAt:"asc"}},
   });
-  const text = digestText(day,rows);
-  if (!text) return;
+  // Un texte par canal : Discord refuse un message de plus de 2 000 caractères
+  const telegram = digestText(day,rows,DIGEST_LIMITS.telegram);
+  const discord = digestText(day,rows,DIGEST_LIMITS.discord);
+  if (!telegram || !discord) return;
   for (const {id} of users) {
     try {
       const claimed = await prisma.user.updateMany({where:{id,...eligible}, data:{ideaDigestDay:day}});
       if (!claimed.count) continue;
-      const result = await dispatch(id,{telegram:true,discord:true},text,"ideas");
-      if (!result.telegram?.ok && !result.discord?.ok) console.error("[ideas] bilan IA non confirmé");
+      const [byTelegram, byDiscord] = await Promise.all([
+        dispatch(id,{telegram:true,discord:false},telegram,"ideas"),
+        dispatch(id,{telegram:false,discord:true},discord,"ideas"),
+      ]);
+      if (!byTelegram.telegram?.ok && !byDiscord.discord?.ok) console.error("[ideas] bilan IA non confirmé");
     } catch { console.error("[ideas] échec du bilan IA"); }
   }
 }

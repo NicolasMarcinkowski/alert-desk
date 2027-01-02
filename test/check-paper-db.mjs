@@ -147,6 +147,10 @@ try {
   // 3 contrats à 3,30 : 990 $ + 1,95 $ de frais = 991,95 $ ; il reste 8,05 $
   assert.deepEqual([x[0].contract, x[0].contracts, Number(x[0].cashDelta)], ["NVDA270108C00150000", 3, -991.95]);
   assert.equal(Number((await db.paperPortfolio.findFirst({ where: { provider: "claude" } })).spyShares), 1.351351, "référence : 1 000 $ de SPY à 740");
+  // Repère stable montré au modèle : le code de la position, pas un numéro d'ordre
+  const { signalCode } = await import("../src/lib/notify/reference.ts");
+  const nvdaRef = signalCode("paper:" + c[0].id);
+  assert.match(await promptBlock("claude"), new RegExp(`- ${nvdaRef} : 2 CALL NVDA 155 `));
 
   // Un cours antérieur à l’achat ne peut pas déclencher une sortie.
   quoteCache.set({symbol:"NVDA", last:161, ts:at("10:03"), delayed:true,source:"essai"});
@@ -206,6 +210,11 @@ try {
   assert.deepEqual(codex.management[0].stats, { closed: 1, wins: 0, losses: 1, netCents: -98790 });
   assert.equal(codex.management[0].lives, 2);
   assert.equal(codex.pastLives[0].lastEquity, 12.1);
+  assert.equal(codex.bankruptcies, 1);
+
+  // Clôture IA d'une position soldée entre la consigne et la réponse : écartée, jamais reportée ailleurs
+  assert.deepEqual(await recordDecision({ provider: "claude", day: "2026-12-30", decidedAt: at("08:30") + 86400000, lastClose, opens: [], closes: [{ position: nvdaRef, reason: "prendre le gain" }] }), { kept: 0, rejected: 1 });
+  assert.equal((await db.paperOrder.findFirst({ where: { runDay: "2026-12-30", action: "CLOSE" } })).rejected, "repère de position inconnu ou position déjà soldée");
 
   // Idée précédente rejouée et nouvelle idée suivie, sans ordre libre associé.
   const { trackIdeas } = await import("../src/lib/ideas/tracking.ts");
@@ -258,9 +267,11 @@ try {
     assert.equal(messages.length,0);
     await Promise.all([digest(),digest()]);
     await digest();
-    assert.equal(messages.length,1);
-    assert.deepEqual([messages[0][1],messages[0][3]],[{telegram:true,discord:true},"ideas"]);
-    assert.equal(messages[0][2].match(/SPY/g).length,2,"aucun rejeu dans le bilan");
+    // Un envoi par canal, chacun avec son texte borné (Discord : 2 000 caractères au plus)
+    assert.equal(messages.length,2);
+    assert.deepEqual(messages.map(m=>[m[1],m[3]]),[[{telegram:true,discord:false},"ideas"],[{telegram:false,discord:true},"ideas"]]);
+    assert.ok(messages[1][2].length <= 2000);
+    assert.equal(messages[1][2].match(/SPY/g).length,2,"aucun rejeu dans le bilan");
     assert.equal(repairs,1);
     assert.equal(scores.summary.length,3);
     const today = await db.ideaTracking.findUniqueOrThrow({where:{ideaId:"today"}});
@@ -343,11 +354,14 @@ try {
     const total = calls.length;
     await watchRadar(Date.now());
     assert.equal(calls.length,total);
+    assert.equal(Number((await db.radarWatch.findUniqueOrThrow({where:{signalId:"follow"}})).entryBid),1.95);
     market.timeMs = at("10:10");
-    market.quotes["NVDA|C|150"] = [1,1.05];
+    // 0,95 = −51 % depuis l'acheteur d'entrée (1,95) ; 1,00 n'en serait que −49 %
+    market.quotes["NVDA|C|150"] = [0.95,1];
     Date.now = () => at("10:25");
     await watchRadar(Date.now());
     assert.match(calls.at(-2).card.title,/UPDATE 🔴 -50 %/);
+    assert.match(calls.at(-2).card.description,/Palier mesuré depuis l’acheteur à l’entrée \(1,95 \$\)/);
     market.timeMs = at("10:15");
     market.quotes["NVDA|C|150"] = [1.50,1.55];
     Date.now = () => at("10:30");
@@ -416,6 +430,48 @@ try {
   const settled = await db.paperFill.findUniqueOrThrow({where:{closesFillId:expired.id}});
   assert.equal(Number(settled.price),3);
   assert.equal(settled.quoteAt.getTime(),at("16:00"));
+
+  // ── v2 : achat non passé quand le titre a déjà atteint l'objectif à l'heure de la cotation ──
+  globalThis.fetch = marketFetch;
+  const day2 = (hhmm) => at(hhmm) + 86400000;
+  const late = await db.paperOrder.create({data:{portfolioId:life.id,decidedAt:new Date(day2("08:30")),
+    action:"OPEN",origin:"AI",runDay:"2026-12-30",symbol:"AMD",right:"CALL",expiryDays:5,moneyness:"ATM",
+    contracts:1,stopSpot:"115",targetSpot:"121.2",exitBy:"2026-12-30"}});
+  market.spot.AMD = 121.8; // ouverture au-dessus de l'objectif (+1 % sur 120)
+  market.quotes["AMD|C|120"] = [2.4, 2.5];
+  market.timeMs = day2("10:04");
+  spot("SPY", 740, day2("10:05"));
+  spot("AMD", 121.8, day2("10:05"));
+  await runPaperTick(day2("10:05"));
+  const skipped = await db.paperFill.findUniqueOrThrow({where:{orderId:late.id}});
+  assert.equal(skipped.outcome,"UNFILLED");
+  assert.match(skipped.note,/objectif déjà atteint par le titre à l'heure de la cotation \(121\.80 \$\)/);
+  assert.equal(await db.paperOrder.count({where:{origin:"TARGET",symbol:"AMD"}}),0,"aucune revente « objectif atteint » à perte");
+
+  // ── Vie d'une version antérieure : plus d'achat, fermée une fois soldée et relevée ──
+  const v1Life = await db.paperPortfolio.create({data:{provider:"codex",life:3,version:1,startCash:"1000",startFx:"1"}});
+  const oldOrder = await db.paperOrder.create({data:{portfolioId:v1Life.id,decidedAt:new Date(day2("08:31")),
+    action:"OPEN",origin:"AI",runDay:"2026-12-30",symbol:"NVDA",right:"CALL",expiryDays:5,moneyness:"ATM",
+    contracts:1,stopSpot:"100",targetSpot:"300",exitBy:"2026-12-30"}});
+  assert.equal((await db.paperPortfolio.findFirst({where:{provider:"codex",endedAt:null,version:2}})).life,2);
+  assert.match(await promptBlock("codex"), /version antérieure des règles se solde de lui-même/);
+  market.timeMs = day2("10:09");
+  spot("SPY", 740, day2("10:10"));
+  await runPaperTick(day2("10:10"));
+  const refused = await db.paperFill.findUniqueOrThrow({where:{orderId:oldOrder.id}});
+  assert.deepEqual([refused.outcome, refused.note],["UNFILLED","règles d'exécution remplacées (v2) : cette vie ne prend plus d'achat"]);
+  assert.equal((await db.paperPortfolio.findUniqueOrThrow({where:{id:v1Life.id}})).endedAt,null,"pas fermée avant le relevé du soir");
+  market.spot.SPY = 741;
+  market.timeMs = day2("16:00");
+  spot("SPY", 741, day2("16:20"));
+  await runPaperTick(day2("16:25"));
+  const retired = await db.paperPortfolio.findUniqueOrThrow({where:{id:v1Life.id}});
+  assert.equal(retired.endReason,"règles remplacées");
+  assert.equal(Number((await db.paperMark.findFirst({where:{portfolioId:v1Life.id}})).equity),1000);
+  const [, codexAfter] = await getPaperViews();
+  assert.equal(codexAfter.bankruptcies,1,"une vie fermée par changement de règles n'est pas une faillite");
+  assert.deepEqual(codexAfter.management.map(m=>[m.version,m.lives]),[[2,2],[1,1]],"résultats v1 et v2 séparés");
+  assert.equal(codexAfter.pastLives.at(-1).endReason,"règles remplacées");
   // ── Le journal ne se réécrit pas ──
   await assert.rejects(db.paperFill.update({ where: { id: c[0].id }, data: { price: "0.01" } }), /ajout seul/);
   await assert.rejects(db.paperOrder.delete({ where: { id: exit.id } }), /ajout seul/);

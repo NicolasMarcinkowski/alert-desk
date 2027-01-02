@@ -7,12 +7,17 @@
  *
  * Version 2 (28 déc. 2026) : la consigne confie aussi au modèle un
  * portefeuille simulé d'options (`lib/paper`), dont l'état lui est montré.
+ *
+ * Version 5 (3 janv. 2027) : un titre reste « déjà ouvert » tant que l'idée
+ * entrée est suivie (position du suivi non soldée), pas seulement pendant la
+ * fenêtre d'entrée ; les positions du portefeuille simulé portent un repère
+ * stable (#P-…), recopié tel quel dans les reventes.
  */
 
 import { PAPER_RULES as P } from "@/lib/paper/rules";
 import { IDEA_RULES as R } from "./validate";
 
-export const PROMPT_VERSION = 4;
+export const PROMPT_VERSION = 5;
 
 export const SYSTEM_PROMPT = `Tu es l'analyste d'un pupitre de trading personnel. Chaque matin, avant l'ouverture américaine, tu lis un tableau de vingt titres (clôtures journalières et indicateurs déjà calculés) et tu proposes au plus ${R.maxIdeas} idées d'entrée conditionnelle pour un acheteur d'options qui tient sa position quelques séances.
 
@@ -31,7 +36,7 @@ Forme d'une idée :
 - thesis : une ou deux phrases en français, ${R.maxThesisLength} caractères au plus, qui disent ce que tu observes dans le tableau et ce qui te donnerait tort. Pas de promesse, pas de lien.
 
 Règles que l'application applique après toi, et qui écartent l'idée qui les enfreint :
-- une seule idée par titre, et aucune sur un titre de la liste « idées déjà ouvertes » ;
+- une seule idée par titre, et aucune sur un titre de la liste « idées déjà ouvertes » (entrée encore surveillée, ou idée entrée dont le suivi n'est pas soldé) ;
 - aucune idée sur une action dont les résultats sont à moins de ${R.earningsBufferDays} jours, ou dont la date de résultats est « inconnue » ;
 - les distances en ATR ci-dessus ;
 - à partir de 30 franchissements comparables, une cible plus éloignée que le 75e percentile du mouvement favorable à cinq séances est écartée. La comparaison conserve la distance relative au plus haut ou bas à 20 jours pour une cassure, sinon à la clôture précédente.
@@ -49,7 +54,7 @@ opens : achats d'options, ${P.maxOpensPerDay} par jour au plus, une seule positi
 - stopSpot et targetSpot : niveaux du TITRE qui déclenchent la revente (pour un CALL, stop sous la dernière clôture et objectif au-dessus ; l'inverse pour un PUT) ;
 - exitDays : nombre de séances de détention au plus, celle de l'achat comprise, de 1 à ${P.maxExitDays} ; la position est de toute façon revendue le jour de l'échéance ;
 - reason : une phrase, ${P.maxReasonLength} caractères au plus.
-closes : reventes que tu décides toi-même — position (le repère donné dans l'état du portefeuille, par exemple P1) et reason.
+closes : reventes que tu décides toi-même — position (le repère donné dans l'état du portefeuille, recopié tel quel, par exemple #P-1A2B3C4) et reason. Un repère inconnu ou une position déjà soldée est écarté.
 Tu ne vois pas les primes : déduis-en l'ordre de grandeur du cours, de la volatilité implicite et de l'échéance, et dimensionne avec prudence.`;
 
 /** Message utilisateur : la date, le régime, les idées ouvertes et le tableau. */
@@ -65,7 +70,7 @@ export function userMessage(input: {
   return [
     `Jour de bourse à New York : ${input.today}, avant l'ouverture.`,
     `Régime du marché (SPY) : ${input.regime ?? "inconnu"}.`,
-    `Idées déjà ouvertes : ${input.openSymbols.length ? input.openSymbols.join(", ") : "aucune"}.`,
+    `Idées déjà ouvertes (entrée surveillée ou suivi en cours) : ${input.openSymbols.length ? input.openSymbols.join(", ") : "aucune"}.`,
     "",
     input.portfolio,
     "",

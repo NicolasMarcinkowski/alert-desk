@@ -16,7 +16,15 @@ type Row = {
 const signed = (n: number) => (n > 0 ? "+" : "") + n.toFixed(2).replace(".", ",");
 const reasons: Record<string,string> = { TARGET: "objectif", STOPPED: "stop", TIME_STOP: "délai" };
 
-export function digestText(day: string, rows: Row[]) {
+/**
+ * Longueur maximale du bilan par canal : Telegram accepte 4 096 caractères,
+ * Discord 2 000 dans `content` (au-delà, HTTP 400 et le bilan est perdu).
+ */
+export const DIGEST_LIMITS = { telegram: 3900, discord: 2000 } as const;
+const MORE = "\nSuite dans Signaux › Idées IA";
+
+/** Bilan du soir, coupé proprement à une fin de ligne sous `maxLength`. */
+export function digestText(day: string, rows: Row[], maxLength: number = DIGEST_LIMITS.telegram) {
   const today = (d: Date | null) => d && nyDay(d.getTime()) === day;
   const groups = new Map<string,string[]>();
   for (const r of rows) {
@@ -41,5 +49,5 @@ export function digestText(day: string, rows: Row[]) {
   const parts = ["Bilan IA à l’essai · " + day + " (New York)", "Simulation · résultats nets des sorties du jour"];
   for (const [key, lines] of groups) parts.push("",key,...lines);
   const text = parts.join("\n");
-  return text.length <= 3900 ? text : text.slice(0,text.lastIndexOf("\n",3850)) + "\nSuite dans Signaux › Idées IA";
+  return text.length <= maxLength ? text : text.slice(0,text.lastIndexOf("\n",maxLength - 50)) + MORE;
 }

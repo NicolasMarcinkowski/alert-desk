@@ -8,6 +8,7 @@
  */
 
 import { realized } from "./performance";
+import { signalCode } from "@/lib/notify/reference";
 import { prisma } from "@/lib/db/client";
 import type { Prisma } from "@/generated/prisma";
 import type { IdeaProvider } from "@/lib/ideas/providers";
@@ -38,7 +39,10 @@ export interface PaperPortfolioRow {
 }
 
 export interface PaperPosition {
-  /** Repère donné au modèle : P1, P2… dans l'ordre d'achat */
+  /**
+   * Repère donné au modèle et affiché partout (écran, Discord) : dérivé de
+   * l'exécution d'ouverture, il ne change pas quand une autre position se solde.
+   */
   ref: string;
   fillId: string;
   symbol: string;
@@ -49,6 +53,8 @@ export interface PaperPosition {
   contracts: number;
   /** Prime payée, par action */
   priceCents: number;
+  /** Prix acheteur de la cotation d'achat, par action (null s'il n'a pas été noté) */
+  entryBidCents: number | null;
   /** Débours total, frais compris */
   costCents: number;
   openedAt: Date;
@@ -68,6 +74,9 @@ export interface PendingOrder {
   expiryDays: number | null;
   moneyness: Moneyness | null;
   contracts: number | null;
+  /** Niveaux du sous-jacent de l'achat (null pour une revente) */
+  stopSpot: number | null;
+  targetSpot: number | null;
   closesFillId: string | null;
 }
 
@@ -79,7 +88,7 @@ export interface PaperState {
   realized: ReturnType<typeof realized>;
 }
 
-function toRow(p: {
+export function toRow(p: {
   id: string;
   provider: string;
   life: number;
@@ -99,15 +108,23 @@ function toRow(p: {
   };
 }
 
-/** Vie en cours de cet auteur, ou null. */
+/** Repère stable d'une position, tel que le modèle et l'écran le voient. */
+export const positionRef = (fillId: string) => signalCode("paper:" + fillId);
+
+/**
+ * Vie en cours de cet auteur sous les règles actuelles, ou null. Une vie d'une
+ * version antérieure encore ouverte ne reçoit plus de décision : elle se solde
+ * seule (voir `activePortfolios`).
+ */
 export async function activePortfolio(provider: string, db: Prisma.TransactionClient = prisma): Promise<PaperPortfolioRow | null> {
   const row = await db.paperPortfolio.findFirst({
-    where: { provider, endedAt: null },
+    where: { provider, endedAt: null, version: PAPER_VERSION },
     orderBy: { life: "desc" },
   });
   return row ? toRow(row) : null;
 }
 
+/** Toutes les vies ouvertes, y compris celles d'une version antérieure qui se soldent. */
 export async function activePortfolios(): Promise<PaperPortfolioRow[]> {
   const rows = await prisma.paperPortfolio.findMany({
     where: { endedAt: null },
@@ -185,6 +202,7 @@ export async function loadState(portfolio: PaperPortfolioRow, db: Prisma.Transac
       contract: f.contract ?? "",
       contracts: f.contracts ?? 0,
       priceCents: cents(f.price),
+      entryBidCents: f.bid ? cents(f.bid) : null,
       costCents: -cents(f.cashDelta),
       openedAt: f.filledAt,
       stopSpot: Number(order.stopSpot),
@@ -192,7 +210,7 @@ export async function loadState(portfolio: PaperPortfolioRow, db: Prisma.Transac
       exitBy: order.exitBy ?? "",
     });
   }
-  positions.forEach((p, i) => (p.ref = `P${i + 1}`));
+  positions.forEach((p) => (p.ref = positionRef(p.fillId)));
 
   const pending: PendingOrder[] = orders
     .filter((o) => !o.rejected && !settled.has(o.id))
@@ -207,6 +225,8 @@ export async function loadState(portfolio: PaperPortfolioRow, db: Prisma.Transac
       expiryDays: o.expiryDays,
       moneyness: o.moneyness as Moneyness | null,
       contracts: o.contracts,
+      stopSpot: o.stopSpot === null ? null : Number(o.stopSpot),
+      targetSpot: o.targetSpot === null ? null : Number(o.targetSpot),
       closesFillId: o.closesFillId,
     }));
   return {
@@ -313,9 +333,15 @@ export async function recordDecision(input: {
  * relevée), jamais un cours postérieur.
  */
 export async function promptBlock(provider: string): Promise<string> {
-  const portfolio = await activePortfolio(provider);
+  const [portfolio, retiring] = await Promise.all([
+    activePortfolio(provider),
+    prisma.paperPortfolio.count({ where: { provider, endedAt: null, version: { not: PAPER_VERSION } } }),
+  ]);
+  const retiringLine =
+    "Un portefeuille tenu sous une version antérieure des règles se solde de lui-même (stops, objectifs, dates limites) : il n'est plus le tien et n'entre pas dans ce compte.";
   if (!portfolio) {
-    return `Portefeuille simulé : pas encore ouvert. Il partira de ${PAPER_RULES.startCapitalEur} € convertis en dollars à ton premier ordre.`;
+    const start = `Portefeuille simulé : pas encore ouvert. Il partira de ${PAPER_RULES.startCapitalEur} € convertis en dollars à ton premier ordre.`;
+    return retiring > 0 ? `${start}\n${retiringLine}` : start;
   }
   const [state, mark, lives] = await Promise.all([
     loadState(portfolio),
@@ -323,7 +349,7 @@ export async function promptBlock(provider: string): Promise<string> {
       where: { portfolioId: portfolio.id },
       orderBy: { day: "desc" },
     }),
-    prisma.paperPortfolio.count({ where: { provider, endedAt: { not: null } } }),
+    prisma.paperPortfolio.count({ where: { provider, endedAt: { not: null }, endReason: "faillite" } }),
   ]);
   const lines = [
     `Portefeuille simulé, vie n° ${portfolio.life}${lives > 0 ? ` (${lives} faillite${lives > 1 ? "s" : ""} avant celle-ci)` : ""} : départ ${dollars(portfolio.startCashCents)} $, trésorerie ${dollars(state.cashCents)} $.`,
@@ -345,6 +371,7 @@ export async function promptBlock(provider: string): Promise<string> {
             )
             .join("\n")
   );
+  if (retiring > 0) lines.push(retiringLine);
   const waiting = state.pending.map((o) => `${o.action === "OPEN" ? "achat" : "revente"} ${o.symbol}`);
   lines.push(`Ordres en attente d'exécution : ${waiting.length ? waiting.join(", ") : "aucun"}.`);
   return lines.join("\n");

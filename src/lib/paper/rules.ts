@@ -22,7 +22,19 @@ function addSessions(day: string, n: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-export const PAPER_VERSION = 1;
+/**
+ * Version 2 (3 janv. 2027) : un achat n'est pas exécuté si le cours du titre
+ * a déjà atteint le stop ou l'objectif au moment de la cotation retenue ; les
+ * règles d'exécution du 1er janv. (règlement d'échéance sur la clôture du
+ * jour, plus de repli « sans acheteur à l'échéance », cours différés admis
+ * pour constater un stop, contrat au prix d'exercice non conforme refusé)
+ * entrent ici dans une version. Les vies v1 ne prennent plus d'achat : leurs
+ * positions se soldent par leurs sorties automatiques, puis la vie se ferme.
+ */
+export const PAPER_VERSION = 2;
+
+/** Motif de fin d'une vie soldée parce que les règles ont changé. */
+export const RETIRED_REASON = "règles remplacées";
 
 export const PAPER_RULES = {
   startCapitalEur: 1000,
@@ -71,7 +83,7 @@ export interface ProposedOpen {
   reason: string;
 }
 
-/** Clôture demandée par le modèle : `position` est le repère donné dans l'état du portefeuille (« P1 »). */
+/** Clôture demandée par le modèle : `position` est le repère donné dans l'état du portefeuille (« #P-1A2B3C4 »). */
 export interface ProposedClose {
   position: string;
   reason: string;
@@ -87,7 +99,7 @@ export interface DecisionContext {
   today: string;
   /** Dernière clôture connue des titres autorisés */
   lastClose: ReadonlyMap<string, number>;
-  /** Positions ouvertes : repère affiché au modèle → exécution d'ouverture */
+  /** Positions ouvertes : repère STABLE affiché au modèle (dérivé de l'exécution d'ouverture) → exécution */
   positions: readonly { ref: string; fillId: string; symbol: string }[];
   /** Sous-jacents d'ouvertures encore en attente */
   pendingSymbols: ReadonlySet<string>;
@@ -105,6 +117,29 @@ export interface Decision {
 const whole = (n: unknown, min: number, max: number): n is number =>
   typeof n === "number" && Number.isInteger(n) && n >= min && n <= max;
 const level = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+
+/**
+ * Repère comparé sans « # », espaces ni casse : le modèle peut recopier
+ * « #P-1A2B3C4 » ou « p-1a2b3c4 ». Un repère n'est jamais un numéro d'ordre :
+ * un règlement entre la consigne et la réponse ne décale rien.
+ */
+const refKey = (ref: string) => ref.trim().replace(/^#/, "").toUpperCase();
+
+/**
+ * Le cours du titre a-t-il déjà atteint un niveau de sortie ? Un achat dont
+ * la sortie serait constatée dès l'exécution n'est pas passé.
+ */
+export function levelAlreadyReached(
+  right: Right,
+  spot: number,
+  stopSpot: number,
+  targetSpot: number
+): "STOP" | "TARGET" | null {
+  if (!(spot > 0) || !Number.isFinite(spot)) return null;
+  if (right === "CALL" ? spot <= stopSpot : spot >= stopSpot) return "STOP";
+  if (right === "CALL" ? spot >= targetSpot : spot <= targetSpot) return "TARGET";
+  return null;
+}
 
 function openRefusal(o: ProposedOpen, ctx: DecisionContext, taken: Set<string>): string | null {
   const R = PAPER_RULES;
@@ -143,9 +178,10 @@ export function validateDecision(
   // revente n'est pas encore exécutée quand l'achat suivant partirait).
   const closing = new Set(ctx.closingFillIds);
   for (const c of closes) {
-    const position = ctx.positions.find((p) => p.ref === c.position.trim().toUpperCase());
+    const wanted = refKey(c.position);
+    const position = wanted ? ctx.positions.find((p) => refKey(p.ref) === wanted) : undefined;
     if (!position) {
-      decision.rejected.push({ order: c, reason: "position inconnue" });
+      decision.rejected.push({ order: c, reason: "repère de position inconnu ou position déjà soldée" });
     } else if (closing.has(position.fillId)) {
       decision.rejected.push({ order: c, reason: "clôture déjà demandée" });
     } else {
